@@ -46,6 +46,9 @@ namespace Prg_Moadian.SQLMODELS
         private int? _ins;
         public int? Ins { get => _ins; set { if (_ins == value) return; _ins = value; OnPropertyChanged("Ins"); } }
 
+        private int? _insr;
+        public int? Insr { get => _insr; set { if (_insr == value) return; _insr = value; OnPropertyChanged("Insr"); } }
+
         private string? _tins;
         public string? Tins { get => _tins; set { if (_tins == value) return; _tins = value; OnPropertyChanged("Tins"); } }
 

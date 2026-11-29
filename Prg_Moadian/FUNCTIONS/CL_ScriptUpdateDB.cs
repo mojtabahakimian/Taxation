@@ -25,6 +25,7 @@ namespace Prg_Moadian.FUNCTIONS
                                           [Irtaxid] [nvarchar] (22) COLLATE Arabic_CI_AS NULL,
                                           [Inp] [int] NULL,
                                           [Ins] [int] NULL,
+                                          [Insr] [int] NULL,
                                           [Tins] [nvarchar] (14) COLLATE Arabic_CI_AS NULL,
                                           [Tob] [int] NULL,
                                           [Bid] [nvarchar] (12) COLLATE Arabic_CI_AS NULL,
@@ -700,6 +701,7 @@ namespace Prg_Moadian.FUNCTIONS
             try { dbms.DoExecuteSQL(@"ALTER TABLE [dbo].[SAZMAN] ADD [MOADINA_SCNUM] [decimal] (18,0) NOT NULL CONSTRAINT [DF_SAZMAN_MOADINA_SCNUM] DEFAULT (1)"); } catch { }
 
             try { dbms.DoExecuteSQL(@"ALTER TABLE dbo.TAXDTL ADD REMARKS NVARCHAR(4000) NULL"); } catch { }
+            try { dbms.DoExecuteSQL(@"ALTER TABLE dbo.TAXDTL ADD Insr int NULL"); } catch { }
 
             string sqlscript = @"IF OBJECT_ID('dbo.ufn_SplitNVarchar','IF') IS NOT NULL
     DROP FUNCTION dbo.ufn_SplitNVarchar;
@@ -996,6 +998,68 @@ END
 
             try { File.Delete("C:\\CORRECT\\DBMSLOG.txt"); } catch { }
 
+        }
+
+        private static readonly HashSet<string> _insrReadyDatabases = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly object _insrReadyLock = new();
+
+        /// <summary>
+        /// پیش از تماس با سامانه در هر مسیر، وجود ستون Insr در TAXDTL را تضمین می‌کند
+        /// تا در دیتابیس‌های به‌روزنشده درج پس از ارسال شکست نخورد.
+        /// </summary>
+        public static void EnsureTaxDtlInsrColumn(CL_CCNNMANAGER? db = null)
+        {
+            var conn = db ?? new CL_CCNNMANAGER();
+            string key = WarningLog.DatabaseKey(CL_CCNNMANAGER.CONNECTION_STR);
+            lock (_insrReadyLock)
+            {
+                if (!string.IsNullOrEmpty(key) && _insrReadyDatabases.Contains(key)) return;
+            }
+
+            try
+            {
+                conn.DoGetDataSQL<int?>("SELECT TOP (0) Insr FROM dbo.TAXDTL").ToList();
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 207)
+            {
+                conn.DoExecuteSQL("IF COL_LENGTH(N'dbo.TAXDTL', N'Insr') IS NULL ALTER TABLE dbo.TAXDTL ADD Insr int NULL");
+            }
+
+            if (!string.IsNullOrEmpty(key))
+            {
+                lock (_insrReadyLock)
+                    _insrReadyDatabases.Add(key);
+            }
+        }
+
+        public static void EnsureTaxDtlInsrColumn(string connectionString)
+        {
+            if (string.IsNullOrWhiteSpace(connectionString)) return;
+            string key = WarningLog.DatabaseKey(connectionString);
+            lock (_insrReadyLock)
+            {
+                if (!string.IsNullOrEmpty(key) && _insrReadyDatabases.Contains(key)) return;
+            }
+
+            using var db = new Microsoft.Data.SqlClient.SqlConnection(connectionString);
+            db.Open();
+            using var cmd = db.CreateCommand();
+            try
+            {
+                cmd.CommandText = "SELECT TOP (0) Insr FROM dbo.TAXDTL";
+                cmd.ExecuteNonQuery();
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex) when (ex.Number == 207)
+            {
+                cmd.CommandText = "IF COL_LENGTH(N'dbo.TAXDTL', N'Insr') IS NULL ALTER TABLE dbo.TAXDTL ADD Insr int NULL";
+                cmd.ExecuteNonQuery();
+            }
+
+            if (!string.IsNullOrEmpty(key))
+            {
+                lock (_insrReadyLock)
+                    _insrReadyDatabases.Add(key);
+            }
         }
     }
 }

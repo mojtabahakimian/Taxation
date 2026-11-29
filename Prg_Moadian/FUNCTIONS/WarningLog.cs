@@ -33,7 +33,22 @@ namespace Prg_Moadian.FUNCTIONS
         /// <summary>کاربر برنامه (اگر میزبان می‌داند، مثل ورود Prg_Grpsend). کاربر ویندوز جدا ثبت می‌شود.</summary>
         public static string? AppUser { get; set; }
 
-        private static volatile bool _tableReady;
+        private static readonly HashSet<string> _readyDatabases = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly object _readyLock = new();
+
+        internal static string DatabaseKey(string? connectionString)
+        {
+            if (string.IsNullOrWhiteSpace(connectionString)) return "";
+            try
+            {
+                var csb = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString);
+                return $"{csb.DataSource?.Trim()}|{csb.InitialCatalog?.Trim()}";
+            }
+            catch
+            {
+                return connectionString.Trim();
+            }
+        }
 
         internal const string CreateTableSql = @"
 IF OBJECT_ID(N'dbo.MOADIAN_WARNLOG', N'U') IS NULL
@@ -59,10 +74,15 @@ CREATE TABLE dbo.MOADIAN_WARNLOG (
             try
             {
                 var db = new CL_CCNNMANAGER();
-                if (!_tableReady)
+                string dbKey = DatabaseKey(CL_CCNNMANAGER.CONNECTION_STR);
+                bool needCreate;
+                lock (_readyLock)
+                    needCreate = !_readyDatabases.Contains(dbKey);
+                if (needCreate)
                 {
                     db.DoExecuteSQL(CreateTableSql);
-                    _tableReady = true;
+                    lock (_readyLock)
+                        _readyDatabases.Add(dbKey);
                 }
                 db.DoExecuteSQL(@"INSERT INTO dbo.MOADIAN_WARNLOG (NUMBER, TAG, Source, Kind, Decision, Message, Env, AppUser, WinUser, Machine)
                                   VALUES (@NUMBER, @TAG, @Source, @Kind, @Decision, @Message, @Env, @AppUser, @WinUser, @Machine)",

@@ -377,6 +377,21 @@ namespace Prg_Graphicy
                     return result;
                 };
 
+                CL_MOADIAN.OnArticle9Confirm = (msg) => {
+                    var decision = CL_MOADIAN.Article9Decision.Cancel;
+                    Application.Current.Dispatcher.Invoke(() => {
+                        var msgwin = new Msgwin(true, msg, "", true, true, YesBtnText: "ارسال با ماده ۹", NoBtnText: "ارسال عادی (بدون ماده ۹)");
+                        msgwin.ShowDialog();
+                        if (msgwin.ClosedByUser || msgwin.DialogResult == null)
+                            decision = CL_MOADIAN.Article9Decision.Cancel;
+                        else if (msgwin.DialogResult == true)
+                            decision = CL_MOADIAN.Article9Decision.SendAsArticle9;
+                        else
+                            decision = CL_MOADIAN.Article9Decision.SendNormalWithoutArticle9;
+                    });
+                    return decision;
+                };
+
                 try
                 {
                     CL_MOADIAN.DoSendInvoice(CL_Generaly.ARG_PARAM);
@@ -384,6 +399,8 @@ namespace Prg_Graphicy
                 finally
                 {
                     CL_MOADIAN.OnValidationWarning = null;
+                    CL_MOADIAN.OnArticle9Confirm = null;
+                    CL_MOADIAN.AllowArticle9 = false;
                 }
             }
             catch (Exception er)

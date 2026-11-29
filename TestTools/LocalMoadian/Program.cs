@@ -29,6 +29,22 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        var connArg = args.FirstOrDefault(a => a.StartsWith("--conn=", StringComparison.OrdinalIgnoreCase));
+        if (connArg != null)
+            CL_CCNNMANAGER.ConnectionOverride = connArg.Substring("--conn=".Length);
+        try
+        {
+            return RunMain(args);
+        }
+        finally
+        {
+            if (connArg != null)
+                CL_CCNNMANAGER.ConnectionOverride = null;
+        }
+    }
+
+    private static int RunMain(string[] args)
+    {
         var urlArg = args.FirstOrDefault(a => a.StartsWith("http", StringComparison.OrdinalIgnoreCase));
         if (urlArg != null) BaseUrl = urlArg;
         if (args.Contains("--simulate-branches")) return BranchSimulation.Run(BaseUrl);
@@ -127,6 +143,10 @@ internal static class Program
 
         Banner("گروه ۱۷ — سازگاری با SDK و قالب JSON روی سیم");
         WireFormat.Run(BaseUrl, Control, Check, Console.WriteLine);
+
+        Banner("گروه ۳۵ — شبیه‌سازی کامل ماده ۹ (خارج از مهلت و سال قبل)");
+        try { G35_Article9Simulation(); }
+        catch (Exception ex) { Check("۳۵ اجرای گروه ماده ۹", false, ex.Message); }
 
         // گروه ۲۸ به سرور دوم (moadian_mock_full.py) نیاز دارد و فقط با --full=URL اجرا
         // می‌شود. TaxApiService تک‌نمونه است، پس این گروه باید *بعد* از همهٔ گروه‌هایی
@@ -1405,5 +1425,144 @@ internal static class Program
         }
         Console.WriteLine(new string('=', 70));
         return _fail == 0 ? 0 : 1;
+    }
+
+    // ================================================================ گروه ۳۵
+
+    private static void G35_Article9Simulation()
+    {
+        var fn = new CL_FUNTIONS();
+        var now = DateTime.Now;
+        var priorYearIssued = now.AddDays(-200);
+        var insideDeadline = now.AddDays(-5);
+
+        // ۱) قواعد opt-in (قفل پیش‌فرض دست‌نخورده و محدودیت ۱۲ روز)
+        Check("۳۵-۱ بدون اجازه کاربر (و حتی با AutoArticle9=false)، فاکتور سال قبل هم Insr=null می‌ماند",
+              MoadianRules.ResolveInsr(priorYearIssued, now) == null &&
+              MoadianRules.ResolveInsr(priorYearIssued, now, allowArticle9: false) == null);
+        Check("۳۵-۲ با اجازه صریح کاربر برای فاکتور ۲۰۰ روزه، Insr=1 برمی‌گردد",
+              MoadianRules.ResolveInsr(priorYearIssued, now, allowArticle9: true) == 1);
+        Check("۳۵-۳ برای فاکتور داخل مهلت (۵ روزه)، حتی با روشن بودن گزینه ماده ۹ مقدار Insr=null است",
+              MoadianRules.ResolveInsr(insideDeadline, now, allowArticle9: true) == null);
+        var warnMsg = MoadianRules.BuildArticle9WarningMessage(200);
+        Check("۳۵-۴ متن هشدار شامل ماده ۹، ماده ۲۲، ارزش افزوده/سقف فروش و ثبت سابقه است",
+              warnMsg.Contains("ماده ۹") && warnMsg.Contains("ماده ۲۲") && warnMsg.Contains("سقف فروش"));
+
+        // ۲) شبیه‌سازی ارسال فاکتور سال قبل روی سرور ساختگی (moadian_mock)
+        var oldNoFlag = NewInvoice(ins: 1, issuedAt: priorYearIssued);
+        oldNoFlag.Inno = fn.GenerateFixedLengthInno("1404", 12345);
+        oldNoFlag.Insr = MoadianRules.ResolveInsr(priorYearIssued, now, allowArticle9: false);
+        var rOldNoFlag = Send(oldNoFlag, "سال قبل بدون ماده ۹");
+        Check("۳۵-۵ فاکتور ۲۰۰ روزه سال قبل بدون Insr=1 با 0200201 رد می‌شود",
+              !rOldNoFlag.Ok && rOldNoFlag.Codes.Contains("0200201"), rOldNoFlag.Codes);
+
+        var oldStaleIndati2m = NewInvoice(ins: 1, issuedAt: priorYearIssued);
+        oldStaleIndati2m.Tins = "11111111119";
+        oldStaleIndati2m.Inno = fn.GenerateFixedLengthInno("1404", 12346);
+        oldStaleIndati2m.Insr = MoadianRules.ResolveInsr(priorYearIssued, now, allowArticle9: true);
+        oldStaleIndati2m.Indati2m = oldStaleIndati2m.Indatim; // خطای ص۲۸ ردیف ۷
+        var rStale = Send(oldStaleIndati2m, "ماده ۹ با indati2m قدیمی");
+        var vStale = InvoiceValidator.Validate(oldStaleIndati2m, new List<Prg_Moadian.CNNMANAGER.TaxModel.InvoiceModel.Body>
+        {
+            new() { Sstid = "2720000114541", Sstt = "تست", Mu = "1627", Am = 1, Fee = 1_000_000, Prdis = 1_000_000, Dis = 0, Adis = 1_000_000, Vra = 9, Vam = 90_000, Tsstam = 1_090_000 }
+        });
+        Check("۳۵-۶ ماده ۹ با Indati2m قدیمی هم در اعتبارسنجی محلی خطا می‌گیرد هم در سرور رد می‌شود",
+              !rStale.Ok && rStale.Codes.Contains("0200201") && !vStale.IsValid && vStale.Errors.Any(e => e.Contains("تاریخ ثبت")),
+              rStale.Codes + " | " + string.Join(";", vStale.Errors));
+
+        var oldValid = NewInvoice(ins: 1, issuedAt: priorYearIssued);
+        oldValid.Tins = "11111111119";
+        oldValid.Inno = fn.GenerateFixedLengthInno("1404", 12347);
+        oldValid.Insr = MoadianRules.ResolveInsr(priorYearIssued, now, allowArticle9: true);
+        oldValid.Indati2m = TaxService.ConvertDateToLong(now);
+        var rOldValid = Send(oldValid, "سال قبل ماده ۹ کامل");
+        var vValid = InvoiceValidator.Validate(oldValid, new List<Prg_Moadian.CNNMANAGER.TaxModel.InvoiceModel.Body>
+        {
+            new() { Sstid = "2720000114541", Sstt = "تست", Mu = "1627", Am = 1, Fee = 1_000_000, Prdis = 1_000_000, Dis = 0, Adis = 1_000_000, Vra = 9, Vam = 90_000, Tsstam = 1_090_000 }
+        });
+        Check("۳۵-۷ فاکتور ۲۰۰ روزه سال قبل (Inno=1404012347 و Insr=1 و Indati2m=جاری) هم محلی معتبر است هم در سرور پذیرفته می‌شود",
+              rOldValid.Ok && oldValid.Inno.StartsWith("1404") && vValid.IsValid && vValid.Warnings.Any(w => w.Contains("ماده ۹")),
+              rOldValid.Codes + " | " + string.Join(";", vValid.Errors));
+
+        // ۳) ارجاعیِ ماده ۹ با تاریخ سفارشی قدیمی (شبیه‌سازی منطق WIN_MODIFYINVOICE و CorrectionRunner.BuildPayload)
+        var refIssued = priorYearIssued.AddDays(5);
+        long refIndatimMs = TaxService.ConvertDateToLong(refIssued);
+        long nowMs = TaxService.ConvertDateToLong(now);
+        int? refInsr = MoadianRules.ResolveInsr(refIssued, now, allowArticle9: true);
+        long refIndatim2Ms = (refInsr == 1) ? nowMs : refIndatimMs;
+        var corrTaxid = _tax.RequestTaxId(MemoryId, refIssued);
+        var rows = new List<Prg_Moadian.SQLMODELS.TAXDTL>
+        {
+            new()
+            {
+                Inty = 1, Inno = fn.GenerateFixedLengthInno("1404", 12348), Irtaxid = oldValid.Taxid,
+                Inp = 1, Ins = 2, Insr = refInsr, Tins = "11111111111", Tob = 2, Tinb = "12345678901",
+                Ft = 0, Setm = 1, Cap = 1_090_000m, Insp = 0m,
+                Tprdis = 1_000_000m, Tdis = 0m, Tadis = 1_000_000m, Tvam = 90_000m, Todam = 0m, Tbill = 1_090_000m,
+                Sstid = "2720000114541", Sstt = "کالای اصلاحی", Mu = "1627",
+                Am = 1m, Fee = 1_000_000m, Cfee = 0m, Exr = 0m, Prdis = 1_000_000m, Dis = 0m, Adis = 1_000_000m,
+                Vra = 9m, Vam = 90_000m, Odt = "0", Odr = 0m, Odam = 0m, Olt = "0", Olr = 0m, Olam = 0m,
+                Consfee = 0m, Spro = 0m, Bros = 0m, Tcpbs = 0m, Cop = 0m, Vop = 0m, Tsstam = 1_090_000m,
+                Nw = 0m, Ssrv = 0m, Sscv = 0m
+            }
+        };
+        var (corrHeader, corrBodies) = Prg_Moadian.Headless.CorrectionRunner.BuildPayload(
+            rows, corrTaxid, refIndatimMs, refIndatim2Ms, refInsr, isEbtali: false);
+        var corrRes = _tax.SendInvoices(corrHeader, corrBodies, new List<Prg_Moadian.CNNMANAGER.TaxModel.InvoiceModel.Payment>());
+        var corrSt = Lookup(corrRes.ReferenceNumber);
+        Check("۳۵-۸ اصلاحیِ ماده ۹ از CorrectionRunner.BuildPayload با Insr=1 و Indati2m جاری در سرور پذیرفته می‌شود",
+              corrHeader.Insr == 1 && corrHeader.Indati2m == nowMs && corrSt?.ok == true, Join(corrSt));
+
+        // ۴) ارسال مجدد و مدل دیتابیس (Insr حفظ می‌شود، سفیر تکی گزینه ندارد، سفیر گروهی دارد)
+        var fullRow = new Prg_Moadian.SQLMODELS.FULL_TAXDTL
+        {
+            Taxid = oldValid.Taxid, Indatim_Sec = oldValid.Indatim, Indati2m_Sec = oldValid.Indati2m,
+            Inty = 1, Inno = oldValid.Inno, Inp = 1, Ins = 1, Insr = 1,
+            Tins = oldValid.Tins, Tob = 2, Tinb = oldValid.Tinb,
+            Tprdis = 1_000_000m, Tdis = 0m, Tadis = 1_000_000m, Tvam = 90_000m, Todam = 0m, Tbill = 1_090_000m,
+            Setm = 1, Cap = 1_090_000m, Insp = 0m
+        };
+        var resendHdr = Prg_Moadian.Headless.ResendRunner.CreateHeaderFromFullTaxDtl(fullRow);
+        bool bulkHasOpt = typeof(Prg_Moadian.Headless.BulkSendRunner.Request).GetProperty("AllowArticle9") != null;
+        bool singleHasOpt = typeof(Prg_Moadian.Headless.SingleSendRunner.Request).GetProperty("AllowArticle9") != null;
+        Check("۳۵-۹ ارسال مجدد مقدار Insr=1 را نگه می‌دارد؛ سفیر گروهی گزینه ماده ۹ دارد و سفیر تکی ندارد",
+              resendHdr.Insr == 1 && bulkHasOpt && !singleHasOpt,
+              $"resendInsr={resendHdr.Insr} bulk={bulkHasOpt} single={singleHasOpt}");
+
+        // ۵) تطابق سورس (ارسال مجدد + درج Insr در همه مسیرها)
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, ".git"))) dir = dir.Parent;
+        var root = dir?.FullName ?? throw new DirectoryNotFoundException("ریشه مخزن پیدا نشد");
+        string bulkSrc = File.ReadAllText(Path.Combine(root, "Prg_Moadian", "Bulk", "SendInvoiceBulk.cs"));
+        string singleSrc = File.ReadAllText(Path.Combine(root, "Prg_Moadian", "FUNCTIONS", "CL_MOADIAN.cs"));
+        string modSrc = File.ReadAllText(Path.Combine(root, "Prg_TrackSentInvoice", "WIN_MODIFYINVOICE.xaml.cs"));
+        string corrSrc = File.ReadAllText(Path.Combine(root, "Prg_Moadian", "Headless", "CorrectionRunner.cs"));
+        string resendSrc = File.ReadAllText(Path.Combine(root, "Prg_Moadian", "Headless", "ResendRunner.cs"));
+        string trackSrc = File.ReadAllText(Path.Combine(root, "Prg_TrackSentInvoice", "MainWindow.xaml.cs"));
+        Check("۳۵-۱۰ ستون Insr در دستور INSERT همه مسیرها وجود دارد",
+              bulkSrc.Contains("@Insr") && singleSrc.Contains("@Insr") && modSrc.Contains("@Insr") && corrSrc.Contains("@Insr"));
+
+        Check("۳۵-۱۱ کلید دیتابیس در WarningLog دو سال مالی را جدا تشخیص می‌دهد (جدول در دیتابیس سال قبل هم ساخته می‌شود)",
+              WarningLog.DatabaseKey("Server=S1;Initial Catalog=Co1405;Integrated Security=True;") !=
+              WarningLog.DatabaseKey("Server=S1;Initial Catalog=Co1404;Integrated Security=True;"));
+
+        var oldRegMs = TaxService.ConvertDateToLong(now.AddDays(-20));
+        var freshRegMs = TaxService.ConvertDateToLong(now);
+        Check("۳۵-۱۲ تشخیص انقضای تاریخ ثبت در ارسال مجدد ماده ۹ درست کار می‌کند",
+              Prg_Moadian.Headless.ResendRunner.IsArticle9RegistrationExpired(1, oldRegMs, now) &&
+              !Prg_Moadian.Headless.ResendRunner.IsArticle9RegistrationExpired(1, freshRegMs, now) &&
+              !Prg_Moadian.Headless.ResendRunner.IsArticle9RegistrationExpired(null, oldRegMs, now));
+
+        bool hasThreeChoices = Enum.GetValues<CL_MOADIAN.Article9Decision>().Length == 3;
+        bool ensuresInsrEverywhere =
+            corrSrc.Contains("EnsureTaxDtlInsrColumn") &&
+            resendSrc.Contains("EnsureTaxDtlInsrColumn") &&
+            modSrc.Contains("EnsureTaxDtlInsrColumn") &&
+            trackSrc.Contains("EnsureTaxDtlInsrColumn") &&
+            singleSrc.Contains("EnsureTaxDtlInsrColumn") &&
+            bulkSrc.Contains("EnsureTaxDtlInsrColumn");
+        Check("۳۵-۱۳ ارسال تکی هر سه تصمیم مستقل را دارد و همه مسیرها پیش از ارسال وجود ستون Insr را تضمین می‌کنند",
+              hasThreeChoices && ensuresInsrEverywhere,
+              $"choices={hasThreeChoices} ensure={ensuresInsrEverywhere}");
     }
 }

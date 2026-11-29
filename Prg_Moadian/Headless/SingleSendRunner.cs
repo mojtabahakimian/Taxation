@@ -149,6 +149,8 @@ namespace Prg_Moadian.Headless
             finally
             {
                 CL_MOADIAN.OnValidationWarning = null;
+                CL_MOADIAN.OnArticle9Confirm = null;
+                CL_MOADIAN.AllowArticle9 = false;
                 CL_MOADIAN.LogSource = WarningLog.SourceSingle;
                 CL_MOADIAN.TaxURL = savedUrl;
                 CL_Generaly.MrCorrect = savedMode;
@@ -273,6 +275,8 @@ namespace Prg_Moadian.Headless
             CL_MOADIAN.ResetState();
             CL_MOADIAN.IDD_OF_TAXDTL = -1;
             CL_MOADIAN.OnValidationWarning = null;
+            CL_MOADIAN.OnArticle9Confirm = null;
+            CL_MOADIAN.AllowArticle9 = false;
             CL_ERRLST.ERROR_BODY_LST.Clear();
             foreach (var e in CL_ERRLST.ERROR_MAIN_LST) e.ER_HAPPENED = false;
             FactorInfoSent.TaxID = null!;

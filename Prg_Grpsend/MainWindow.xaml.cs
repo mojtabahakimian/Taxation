@@ -702,6 +702,8 @@ namespace Prg_Grpsend
             string setType = string.IsNullOrWhiteSpace(CMB_Setm.Text) ? "خواندن از اطلاعات خود فاکتور" : CMB_Setm.Text;
             bool sendOptionalItemName = CHK_SEND_OPTIONAL_ITEM_NAME.IsChecked ?? true;
             string optionalItemNameStatus = sendOptionalItemName ? "ارسال شود" : "ارسال نشود";
+            bool allowArticle9 = CHK_ARTICLE9?.IsChecked ?? false;
+            string article9Status = allowArticle9 ? "فعال (مشمول هشدار جریمه برای فاکتورهای بالای ۱۲ روز)" : "غیرفعال";
 
             // -- ساخت پیام دیالوگ تأیید
             string confirmMsg = $"لطفاً اطلاعات ارسال را پیش از تأیید نهایی به دقت بررسی کنید:\n\n" +
@@ -711,11 +713,22 @@ namespace Prg_Grpsend
                                 $"📅 مبنای تاریخ: {dateStatus}\n" +
                                 $"🏷️ نوع صورت‌حساب: {invType}\n" +
                                 $"💳 روش تسویه: {setType}\n" +
-                                $"🏷️ نام اختیاری کالا/خدمت: {optionalItemNameStatus}\n\n" +
+                                $"🏷️ نام اختیاری کالا/خدمت: {optionalItemNameStatus}\n" +
+                                $"⚖️ ارسال ماده ۹ (خارج از مهلت): {article9Status}\n\n" +
                                 $"آیا از ارسال این فاکتورها به سامانه مودیان اطمینان کامل دارید؟";
 
             if (!(new Msgwin(true, confirmMsg, YesBtnText: "تأیید و ارسال", NoBtnText: "انصراف").ShowDialog() ?? false))
                 return;
+
+            if (allowArticle9)
+            {
+                Prg_Moadian.FUNCTIONS.WarningLog.Write(
+                    Prg_Moadian.FUNCTIONS.WarningLog.SourceBulk, null, null,
+                    MoadianRules.Article9WarningKind,
+                    "تأیید فعال‌سازی گزینه ماده ۹ در پنجره ارسال گروهی",
+                    Prg_Moadian.FUNCTIONS.WarningLog.Continued,
+                    RD_MAINAPI.IsChecked ?? false);
+            }
 
             // -- آدرس سرویس
             CL_MOADIAN.TaxURL = (RD_MAINAPI.IsChecked ?? false)
@@ -784,7 +797,7 @@ namespace Prg_Grpsend
                                  selected, 2,
                                  inty,
                                  setm,
-                                 pr, IsCustomDate, CustomDateValue, sendOptionalItemName);
+                                 pr, IsCustomDate, CustomDateValue, sendOptionalItemName, allowArticle9);
                 });
 
                 //-------------------------------------------------

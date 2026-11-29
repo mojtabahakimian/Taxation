@@ -992,6 +992,24 @@ VALUES
             }
 
             bool useCustomDate = CHK_CUSTOM_DATE?.IsChecked ?? false;
+            bool allowArticle9 = CHK_ARTICLE9?.IsChecked ?? false;
+
+            if (allowArticle9)
+            {
+                if (!useCustomDate)
+                {
+                    if (!AskLogged(MoadianRules.Article9WarningKind,
+                        "گزینه «ارسال موضوع ماده ۹» روشن است، اما «تاریخ سفارشی» انتخاب نشده است.\n" +
+                        "با تاریخ لحظه ارسال، فاصله صدور صفر روز است و بدون ماده ۹ (Insr خالی) ارسال می‌شود.\n\n" +
+                        "آیا مایلید ادامه دهید؟")) return;
+                }
+                else if (MoadianRules.IsArticle9(customIssueDate, DateTime.Now))
+                {
+                    int daysPassed = (int)Math.Floor((DateTime.Now - customIssueDate).TotalDays);
+                    if (!AskLogged(MoadianRules.Article9WarningKind,
+                        MoadianRules.BuildArticle9WarningMessage(daysPassed: daysPassed))) return;
+                }
+            }
 
             // ص۲۵ ردیف ۳ V7.9: تاریخ صدور صورتحساب ارجاعی باید از مرجع بزرگتر یا مساوی
             // باشد. هشدار می‌دهیم، ولی سد نمی‌کنیم — قواعد ممکن است تغییر کنند.
@@ -1036,6 +1054,7 @@ VALUES
 
             try
             {
+                CL_ScriptUpdateDB.EnsureTaxDtlInsrColumn(dbms);
                 LoadConfig();
 
                 #region TMPTEST
@@ -1065,8 +1084,11 @@ VALUES
                     ? TaxService.ConvertDateToLong(customIssueDate)
                     : nowUtcOffset.ToUnixTimeMilliseconds();
 
-                // قاعده ارسال (ماده ۹) — جدول ۸۶ ص۹۳.
-                long indatim2 = indatim;
+                // قاعده ارسال (ماده ۹) — جدول ۸۶ ص۹۳ و ص۲۸ ردیف ۷.
+                int? insrValue = MoadianRules.ResolveInsr(issueDateForTaxId, now, allowArticle9);
+                long indatim2 = (insrValue == 1)
+                    ? nowUtcOffset.ToUnixTimeMilliseconds()
+                    : indatim;
 
                 var taxidNew = taxService.RequestTaxId(_memoryId, issueDateForTaxId);
 
@@ -1076,6 +1098,7 @@ VALUES
                     taxrow.Taxid = taxidNew;
                     taxrow.Indatim_Sec = indatim;
                     taxrow.Indati2m_Sec = indatim2;
+                    taxrow.Insr = insrValue;
                 }
 
                 var HeadFirst = TAXDTL_DATA.First() as TAXDTL;
@@ -1094,7 +1117,7 @@ VALUES
 
                 // قاعده ارسال صورتحساب (ماده ۹) — جدول ۸۶ ص۹۳.
                 // ملاک، فاصله صدور تا ارسالِ همین صورتحساب است، نه سن صورتحساب مرجع.
-                header.Insr = MoadianRules.ResolveInsr(issueDateForTaxId, now);
+                header.Insr = insrValue;
                 header.Tins = HeadFirst.Tins; //شماره اقتصادی فروشنده //ECODE SAZMAN
                 header.Tob = Convert.ToInt32(HeadFirst.Tob); //نوع شخص خریدار
                 // Bid را خام از TAXDTL پخش نمی‌کنیم: ردیف‌های قدیمی ممکن است مقداری
@@ -1235,8 +1258,8 @@ VALUES
                 {
                     //{ درج در جدول مالیات در دیتابیس (با یک تراکنش تا ردیف‌های ناقص نماند)
                     const string insertSql = @"INSERT INTO dbo.TAXDTL (
-Taxid, Indatim, Indati2m, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory, NUMBER, TAG, DATE_N)
-VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @NUMBER, @TAG, @DATE_N);";
+Taxid, Indatim, Indati2m, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Insr, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory, NUMBER, TAG, DATE_N)
+VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Insr, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @NUMBER, @TAG, @DATE_N);";
 
                     const int dbCommandTimeoutSeconds = 300;
 
@@ -1267,6 +1290,7 @@ VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, 
                                         Irtaxid = CL_MOADIAN.SafeString(src_item.Irtaxid, 22),
                                         src_item.Inp,
                                         src_item.Ins,
+                                        src_item.Insr,
                                         Tins = CL_MOADIAN.SafeString(src_item.Tins, 14),
                                         src_item.Tob,
                                         Bid = CL_MOADIAN.SafeString(src_item.Bid, 12),

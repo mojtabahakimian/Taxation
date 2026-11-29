@@ -59,6 +59,33 @@ namespace Prg_Moadian.FUNCTIONS
             return IsArticle9(issuedAt, sendingAt) ? 1 : (int?)null;
         }
 
+        /// <summary>
+        /// نسخهٔ صریحِ دارای مجوز کاربر: فقط با تأیید گزینهٔ ماده ۹ (و تنها برای صورتحسابِ
+        /// خارج از مهلت) مقدار ۱ برمی‌گرداند؛ داخل مهلت مجاز همچنان null است.
+        /// </summary>
+        public static int? ResolveInsr(DateTime issuedAt, DateTime sendingAt, bool allowArticle9)
+        {
+            if (!allowArticle9 && !AutoArticle9) return null;
+            return IsArticle9(issuedAt, sendingAt) ? 1 : (int?)null;
+        }
+
+        public const string Article9WarningKind = "ماده ۹ (ارسال خارج از مهلت)";
+
+        public static string BuildArticle9WarningMessage(int? daysPassed = null)
+        {
+            string agePart = daysPassed.HasValue
+                ? $"فاصله صدور تا ارسال ({daysPassed.Value} روز) از مهلت مجاز {SendDeadlineDays} روزه گذشته است."
+                : $"تاریخ صدور صورتحساب از مهلت مجاز {SendDeadlineDays} روزه گذشته است.";
+
+            return $"{agePart}\n" +
+                   "این صورتحساب به‌عنوان «موضوع ماده ۹» (Insr = 1) و با تاریخ ثبت لحظه ارسال فرستاده می‌شود (فاکتورهای داخل مهلت همچنان بدون Insr ارسال می‌شوند).\n\n" +
+                   "هشدارهای مهم:\n" +
+                   "• ارسال خارج از مهلت ممکن است مشمول جریمه ماده ۲۲ شود.\n" +
+                   "• نرخ مالیات بر ارزش افزوده و سقف فروش (ماده ۶) تابع زمان صدور صورتحساب است.\n" +
+                   "• با توجه به تغییرات مداوم ضوابط سامانه مؤدیان، مسئولیت ارسال با کاربر است و این تصمیم در سابقه هشدارها ثبت می‌شود.\n\n" +
+                   "آیا از ادامه ارسال با گزینه ماده ۹ مطمئن هستید؟";
+        }
+
         #endregion
 
         #region تاریخ سفارشی

@@ -36,6 +36,8 @@ namespace Prg_Moadian.Headless
             /// <summary>مثلاً 1405/08/07.</summary>
             public string? CustomDate { get; set; }
             public bool SendOptionalItemName { get; set; } = true;
+            /// <summary>ارسال موضوع ماده ۹ برای فاکتورهای خارج از مهلت (نیازمند تأیید هشدار در میزبان).</summary>
+            public bool AllowArticle9 { get; set; } = false;
             /// <summary>فقط برای تست با سرورِ ساختگی.</summary>
             public string? TaxUrlOverride { get; set; }
             public Func<string, bool>? Confirm { get; set; }
@@ -109,7 +111,7 @@ namespace Prg_Moadian.Headless
                 }
 
                 var r = await bulk.SendAsync(request.Numbers, request.Tag, request.Inty, request.Setm, request.Progress,
-                                             request.UseCustomDate, request.CustomDate ?? "", request.SendOptionalItemName)
+                                             request.UseCustomDate, request.CustomDate ?? "", request.SendOptionalItemName, request.AllowArticle9)
                                   .ConfigureAwait(false);
                 result.Success = r.Success;
                 foreach (var kv in r.Failures) result.Failures[kv.Key] = kv.Value;

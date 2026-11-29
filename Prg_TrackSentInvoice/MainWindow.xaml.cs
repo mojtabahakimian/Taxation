@@ -1549,6 +1549,40 @@ namespace Prg_TrackSentInvoice
                 return;
             }
 
+            try
+            {
+                CL_ScriptUpdateDB.EnsureTaxDtlInsrColumn(dbms);
+                bool isMainCheck = RD_MAINTAX.IsChecked ?? false;
+                var baseRows = dbms.DoGetDataSQL<FULL_TAXDTL>(@"
+                    SELECT Taxid, Insr, Indati2m_Sec, NUMBER
+                    FROM dbo.TAXDTL
+                    WHERE Taxid IN @taxids AND ApiTypeSent = @api
+                      AND ISNULL(REMARKS,'') NOT LIKE 'ResendDuplicate%'
+                    ORDER BY CRT ASC, IDD ASC",
+                    new { taxids = uniqueTaxids, api = Convert.ToInt32(isMainCheck) }).ToList();
+                var iranTZ = TimeZoneInfo.FindSystemTimeZoneById("Iran Standard Time");
+                var nowIran = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow + TokenLifeTime.ServerClockSkew, iranTZ);
+                int expiredArt9Count = baseRows
+                    .GroupBy(r => r.Taxid)
+                    .Select(g => g.First())
+                    .Count(r => Prg_Moadian.Headless.ResendRunner.IsArticle9RegistrationExpired(r.Insr, r.Indati2m_Sec, nowIran));
+                if (expiredArt9Count > 0)
+                {
+                    string expiredMsg =
+                        $"هشدار: از تاریخ ثبت ذخیره‌شده (Indati2m) در {expiredArt9Count} فاکتور ماده ۹ بیش از {MoadianRules.SendDeadlineDays} روز گذشته است.\n\n" +
+                        "در ارسال مجدد عین بسته قبلی تکرار می‌شود و طبق ردیف ۷ جدول ۵ نسخه ۷٫۹ ممکن است سامانه آن را رد کند.\n\n" +
+                        "آیا با این وجود مایل به ادامه ارسال مجدد هستید؟";
+                    if (!AskLogged("ارسال مجدد ماده ۹ با تاریخ ثبت منقضی", expiredMsg, selectedItems.FirstOrDefault()?.NUMBER))
+                        return;
+                }
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.SqlClient.SqlException)
+            {
+                new Msgwin(false, "خطا در آماده‌سازی ستون Insr در دیتابیس پیش از ارسال مجدد: " + ex.Message).ShowDialog();
+                return;
+            }
+            catch { }
+
             // capture کردن username قبل از Task.Run تا در REMARKS هم قابل استفاده باشد
             string windowsUser = Environment.UserName;
             string ipAddress = "UnknownIP";
@@ -1778,8 +1812,8 @@ namespace Prg_TrackSentInvoice
         private void InsertNewTaxDtlRecord(FULL_TAXDTL src_item)
         {
             const string insertSql = @"INSERT INTO dbo.TAXDTL (
-            Taxid, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory,DATE_N, REMARKS, CRT, NUMBER, TAG)
-            VALUES (@Taxid, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @DATE_N , @REMARKS ,@CRT, @NUMBER, @TAG);";
+            Taxid, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Insr, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory,DATE_N, REMARKS, CRT, NUMBER, TAG)
+            VALUES (@Taxid, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Insr, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @DATE_N , @REMARKS ,@CRT, @NUMBER, @TAG);";
 
             var p = new
             {
@@ -1791,6 +1825,7 @@ namespace Prg_TrackSentInvoice
                 src_item.Irtaxid,
                 src_item.Inp,
                 src_item.Ins,
+                src_item.Insr,
                 src_item.Tins,
                 src_item.Tob,
                 src_item.Bid,
@@ -1884,6 +1919,7 @@ namespace Prg_TrackSentInvoice
             if (row.Irtaxid != null) h.Irtaxid = row.Irtaxid; //شماره منحصر به فرد مالیاتی صورتحساب مرجع - برای اصلاح , ابطال , برگشت
             if (row.Inp != null) h.Inp = row.Inp.Value; //الگوی صورتحساب // الگوی:1 فروش الگوی:2 فروش ارزی الگوی:3 صورتحساب طلا، جواهر و پالتین
             if (row.Ins != null) h.Ins = row.Ins.Value; //موضوع صورتحساب //ابطالی , اصلاحی 
+            if (row.Insr != null) h.Insr = row.Insr.Value; //قاعده ارسال (ماده ۹)
             if (row.Tins != null) h.Tins = row.Tins;/*"10840014242"*/ //WAS "MCODE" BEFORE //شماره اقتصادی فروشنده //توی نرم افزار شماره ثبت هم در درباره تهیه کنندگان زده
             if (row.Tob != null) h.Tob = row.Tob.Value; //نوع شخص خریدار
             // همان دلیل فرم اصلاحی: مقدار قدیمی با طول نامعتبر نباید دوباره ارسال شود.

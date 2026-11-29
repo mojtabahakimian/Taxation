@@ -335,6 +335,13 @@
                                Margin="12,0,0,0" Opacity="0.7" VerticalAlignment="Center"/>
                 </StackPanel>
 
+                <StackPanel Orientation="Horizontal" FlowDirection="RightToLeft" Margin="10,-6,10,10" VerticalAlignment="Center">
+                    <CheckBox x:Name="CHK_ARTICLE9" Content="ارسال موضوع ماده ۹ (خارج از مهلت ۱۲ روزه)" IsChecked="False" Margin="0,0,8,0" VerticalAlignment="Center"
+                              ToolTip="فقط زمانی که تاریخ صدور بیش از ۱۲ روز قبل از زمان ارسال باشد، Insr=1 و تاریخ ثبت روی زمان جاری قرار می‌گیرد."/>
+                    <TextBlock Text="فقط برای تاریخ‌های بیش از ۱۲ روز قبل اعمال می‌شود؛ داخل مهلت عادی بی‌اثر است."
+                               Margin="8,0,0,0" Opacity="0.7" VerticalAlignment="Center"/>
+                </StackPanel>
+
                 <UniformGrid Margin="10,-6,10,16">
                     <Button x:Name="BTN_SEND"
                     Click="BTN_SEND_Click"

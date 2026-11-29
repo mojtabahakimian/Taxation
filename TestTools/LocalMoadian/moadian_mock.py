@@ -214,10 +214,22 @@ def validate_invoice(fiscal_id: str, inv: dict):
         err("0200202")
     else:
         age_days = (now_ms() - int(indatim)) / 86400000.0
+        insr = header.get("insr")
         if age_days > 12:
-            err("0200201", f"(سن صورتحساب: {age_days:.1f} روز)")
+            if insr != 1:
+                err("0200201", f"(سن صورتحساب: {age_days:.1f} روز)")
+            else:
+                indati2m = header.get("indati2m") or 0
+                if not indati2m:
+                    err("0200201", "(در ماده ۹ تاریخ ثبت indati2m الزامی است)")
+                else:
+                    reg_days = (now_ms() - int(indati2m)) / 86400000.0
+                    if reg_days > 12 or reg_days < -1:
+                        err("0200201", f"(فاصله indati2m تا ارسال: {reg_days:.1f} روز)")
         elif age_days < -1:
             err("0200201", "(تاریخ در آینده)")
+        elif insr == 1:
+            warn("14003", "insr در مهلت مجاز خارج از الگو است")
 
     # --- خریدار (فقط الگوی اول، و نه صادرات/بورس) -----------------------
     if inty == 1 and inp not in (7, 11):

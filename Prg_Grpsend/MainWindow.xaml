@@ -138,6 +138,12 @@
                                           Margin="0,0,0,16"
                                           VerticalAlignment="Center"
                                           ToolTip="در صورت غیرفعال بودن، فیلد اختیاری sstt در اطلاعات ارسالی درج نمی‌شود."/>
+                                <CheckBox x:Name="CHK_ARTICLE9"
+                                          Content="ارسال ماده ۹ (خارج از مهلت ۱۲ روزه)"
+                                          IsChecked="False"
+                                          Margin="24,0,0,16"
+                                          VerticalAlignment="Center"
+                                          ToolTip="فقط برای فاکتورهایی که بیش از ۱۲ روز از تاریخ صدور آن‌ها گذشته است؛ با تأیید هشدار، Insr=1 و تاریخ ثبت زمان جاری ارسال می‌شود."/>
                             </WrapPanel>
                         </DockPanel>
 

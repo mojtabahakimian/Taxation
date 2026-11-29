@@ -41,8 +41,18 @@ namespace Prg_Moadian.Headless
         /// EXPIRED همان PENDING ِ بیش از ۳۱ روز است؛ ارسال مجدد همان taxid را می‌فرستد، پس بی‌خطر است.</summary>
         public static bool Resendable(string? status) => (status?.ToUpperInvariant()) is "PENDING" or "IN_PROGRESS" or "FAILED" or "EXPIRED";
 
+        /// <summary>بررسی انقضای تاریخ ثبتِ ذخیره‌شده (Indati2m) در ارسال مجددِ صورتحساب‌های ماده ۹.</summary>
+        public static bool IsArticle9RegistrationExpired(int? insr, long? indati2mSec, DateTime serverNow)
+        {
+            if (insr != 1 || !indati2mSec.HasValue || indati2mSec.Value <= 0) return false;
+            var iranTZ = TimeZoneInfo.FindSystemTimeZoneById("Iran Standard Time");
+            var regDt = TimeZoneInfo.ConvertTimeFromUtc(
+                DateTimeOffset.FromUnixTimeMilliseconds(indati2mSec.Value).UtcDateTime, iranTZ);
+            return MoadianRules.IsArticle9(regDt, serverNow);
+        }
+
         /// <param name="user">برای REMARKS («ResendDuplicate|کاربر|زمان») — در پنجره Environment.UserName.</param>
-        public static Result Run(string connectionString, bool mainSystem, IEnumerable<string> taxIds, string user, string? taxUrlOverride = null)
+        public static Result Run(string connectionString, bool mainSystem, IEnumerable<string> taxIds, string user, string? taxUrlOverride = null, Func<string, bool>? confirm = null)
         {
             var uniqueTaxids = taxIds.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim()).Distinct().ToList();
             var result = new Result();
@@ -58,6 +68,7 @@ namespace Prg_Moadian.Headless
                 TaxService taxService;
                 try
                 {
+                    CL_ScriptUpdateDB.EnsureTaxDtlInsrColumn(dbms);
                     var sazmanInfo = dbms.DoGetDataSQL<SAZMAN>("SELECT MEMORYID, MEMORYIDsand, PRIVIATEKEY FROM dbo.SAZMAN").FirstOrDefault()
                                      ?? throw new Exception("اطلاعات سازمان در دیتابیس یافت نشد.");
                     var privateKey = sazmanInfo.PRIVIATEKEY.Replace("-----BEGIN PRIVATE KEY-----\r\n", "").Replace("\r\n-----END PRIVATE KEY-----\r\n", "").Trim();
@@ -110,7 +121,23 @@ namespace Prg_Moadian.Headless
                             continue;
                         }
 
-                        var header = CreateHeaderFromFullTaxDtl(originalInvoiceRows.First());
+                        var firstRow = originalInvoiceRows.First();
+                        var iranTZ = TimeZoneInfo.FindSystemTimeZoneById("Iran Standard Time");
+                        var nowIran = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow + GeneraliClockSkew(), iranTZ);
+                        if (IsArticle9RegistrationExpired(firstRow.Insr, firstRow.Indati2m_Sec, nowIran))
+                        {
+                            string expMsg = $"فاکتور ماده ۹ ({taxid}): از تاریخ ثبت ذخیره‌شده (Indati2m) بیش از {MoadianRules.SendDeadlineDays} روز گذشته است؛ طبق ردیف ۷ جدول ۵ نسخه ۷٫۹ ممکن است سامانه ارسال مجدد آن را رد کند.";
+                            bool goOn = confirm == null || confirm(expMsg);
+                            WarningLog.Write(WarningLog.SourceTracking, firstRow.NUMBER, firstRow.TAG, "ارسال مجدد ماده ۹ با تاریخ ثبت منقضی", expMsg,
+                                confirm == null ? WarningLog.NoPrompt : (goOn ? WarningLog.Continued : WarningLog.Cancelled), isMainApi);
+                            if (!goOn)
+                            {
+                                item.Error = "ارسال مجدد توسط کاربر لغو شد.";
+                                continue;
+                            }
+                        }
+
+                        var header = CreateHeaderFromFullTaxDtl(firstRow);
                         var bodies = CreateBodyListFromFullTaxDtl(originalInvoiceRows.ToList());
                         var payments = new List<TaxModel.InvoiceModel.Payment>();
                         Clean(header, bodies);
@@ -216,6 +243,9 @@ namespace Prg_Moadian.Headless
             catch (Exception) { }
         }
 
+        private static TimeSpan GeneraliClockSkew() => GeneraliSafeSkew();
+        private static TimeSpan GeneraliSafeSkew() => Generaly.CL_Generaly.TokenLifeTime.ServerClockSkew;
+
         private static void CL_Generaly_Log(string message, Exception ex)
         {
             try { Generaly.CL_Generaly.DoWritePRGLOG(message, ex); } catch { }
@@ -243,6 +273,7 @@ namespace Prg_Moadian.Headless
             if (row.Irtaxid != null) h.Irtaxid = row.Irtaxid; //شماره منحصر به فرد مالیاتی صورتحساب مرجع - برای اصلاح , ابطال , برگشت
             if (row.Inp != null) h.Inp = row.Inp.Value; //الگوی صورتحساب
             if (row.Ins != null) h.Ins = row.Ins.Value; //موضوع صورتحساب //ابطالی , اصلاحی
+            if (row.Insr != null) h.Insr = row.Insr.Value; //قاعده ارسال (ماده ۹)
             if (row.Tins != null) h.Tins = row.Tins; //شماره اقتصادی فروشنده
             if (row.Tob != null) h.Tob = row.Tob.Value; //نوع شخص خریدار
             // همان دلیل فرم اصلاحی: مقدار قدیمی با طول نامعتبر نباید دوباره ارسال شود.
@@ -329,11 +360,11 @@ namespace Prg_Moadian.Headless
         internal static void InsertNewTaxDtlRecord(CL_CCNNMANAGER dbms, FULL_TAXDTL src_item)
         {
             const string insertSql = @"INSERT INTO dbo.TAXDTL (
-            Taxid, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory,DATE_N, REMARKS, CRT, NUMBER, TAG)
-            VALUES (@Taxid, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @DATE_N , @REMARKS ,@CRT, @NUMBER, @TAG);";
+            Taxid, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Insr, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory,DATE_N, REMARKS, CRT, NUMBER, TAG)
+            VALUES (@Taxid, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Insr, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @DATE_N , @REMARKS ,@CRT, @NUMBER, @TAG);";
             dbms.DoExecuteSQL(insertSql, new
             {
-                src_item.Taxid, src_item.Indatim_Sec, src_item.Indati2m_Sec, src_item.Inty, src_item.Inno, src_item.Irtaxid, src_item.Inp, src_item.Ins,
+                src_item.Taxid, src_item.Indatim_Sec, src_item.Indati2m_Sec, src_item.Inty, src_item.Inno, src_item.Irtaxid, src_item.Inp, src_item.Ins, src_item.Insr,
                 src_item.Tins, src_item.Tob, src_item.Bid, src_item.Tinb, src_item.Sbc, src_item.Bpc, src_item.Ft, src_item.Bpn, src_item.Scln,
                 src_item.Scc, src_item.Crn, src_item.Billid, src_item.Tprdis, src_item.Tdis, src_item.Tadis, src_item.Tvam, src_item.Todam,
                 src_item.Tbill, src_item.Setm, src_item.Cap, src_item.Insp, src_item.Tvop, src_item.Tax17, src_item.Cdcd, src_item.Tonw,

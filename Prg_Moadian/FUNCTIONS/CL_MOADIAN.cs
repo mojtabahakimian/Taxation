@@ -35,6 +35,19 @@ namespace Prg_Moadian.FUNCTIONS
 
         public static Func<string, bool>? OnValidationWarning { get; set; }
 
+        public enum Article9Decision
+        {
+            Cancel = 0,
+            SendAsArticle9 = 1,
+            SendNormalWithoutArticle9 = 2
+        }
+
+        /// <summary>تأیید صریح کاربر برای ارسال موضوع ماده ۹ (فقط رابط کاربری دسکتاپ تنظیم می‌کند).</summary>
+        public static Func<string, Article9Decision>? OnArticle9Confirm { get; set; }
+
+        /// <summary>مجوز صریح ارسال ماده ۹ بدون پرسش (برای تست یا فراخوانی دارای تأیید قبلی).</summary>
+        public static bool AllowArticle9 { get; set; }
+
         /// <summary>منبع ردیف‌های MOADIAN_WARNLOG؛ SingleSendRunner (سفیر) عوضش می‌کند.</summary>
         public static string LogSource { get; set; } = WarningLog.SourceSingle;
 
@@ -412,7 +425,33 @@ namespace Prg_Moadian.FUNCTIONS
                     src_Indatim = TaxService.ConvertDateToLong(DtNowBase);
                     break;
             }
-            src_Indati2m = TaxService.ConvertDateToLong(DtNowBase); //فیلدی صرفا برای مقایسه فاصله زمانی ثبت فاکتور تا مرحله ارسال توسط برنامه البته اینجا معنی نداره
+            bool allowArticle9 = AllowArticle9 || MoadianRules.AutoArticle9;
+            if (!allowArticle9 && MoadianRules.IsArticle9(DtNowBase, serverNow) && OnArticle9Confirm != null)
+            {
+                int daysPassed = (int)Math.Floor((serverNow - DtNowBase).TotalDays);
+                string a9Msg = MoadianRules.BuildArticle9WarningMessage(daysPassed: daysPassed) +
+                               "\n\n• «ارسال با ماده ۹»: با Insr=1 و تاریخ ثبت جاری ارسال شود.\n" +
+                               "• «ارسال عادی (بدون ماده ۹)»: بدون Insr ادامه یابد (ممکن است سامانه رد کند).\n" +
+                               "• بستن پنجره (×): لغو کامل ارسال.";
+                var decision = OnArticle9Confirm(a9Msg);
+                string loggedDecision = decision switch
+                {
+                    Article9Decision.SendAsArticle9 => "ادامه با ماده ۹",
+                    Article9Decision.SendNormalWithoutArticle9 => "ادامه عادی (بدون ماده ۹)",
+                    _ => WarningLog.Cancelled
+                };
+                WarningLog.Write(LogSource, NUMBER, TAG, MoadianRules.Article9WarningKind, a9Msg,
+                    loggedDecision, WarningLog.IsMain(TaxURL));
+                if (decision == Article9Decision.Cancel)
+                    throw new NullyExceptiony("ارسال صورتحساب توسط کاربر لغو شد.");
+                allowArticle9 = (decision == Article9Decision.SendAsArticle9);
+            }
+            int? insrValue = MoadianRules.ResolveInsr(DtNowBase, serverNow, allowArticle9);
+
+            // ص۲۸ ردیف ۷: در ماده ۹ تاریخ ثبت باید لحظه جاری سرور باشد (هم در ارسال و هم در TAXDTL).
+            src_Indati2m = (insrValue == 1)
+                ? TaxService.ConvertDateToLong(serverNow)
+                : TaxService.ConvertDateToLong(DtNowBase); //فیلدی صرفا برای مقایسه فاصله زمانی ثبت فاکتور تا مرحله ارسال توسط برنامه البته اینجا معنی نداره
 
 
             string ECODE_M = null; //کد اقتصادی : Tinb
@@ -698,8 +737,9 @@ namespace Prg_Moadian.FUNCTIONS
                     Inty = _HEAD_EXTENDED?.inty, //نوع صورت حساب // نوع اول , دوم , سوم
                     Inno = StarterInnoNumber, // سریال صورت حساب
                     Irtaxid = "", //شماره منحصر به فرد مالیاتی صورتحساب مرجع - برای اصلاح , ابطال , برگشت
-                    Inp = _HEAD_EXTENDED.inp, //الگوی صورتحساب // الگوی:1 فروشالگوی:2 فروش ارزی الگوی:3 صورتحساب طال، جواهر و پالتین
+                    Inp = _HEAD_EXTENDED.inp, //الگوی صورتحساب // الگوی:1 فروشالگوی:2 فروش ارزی الگوی:3 صورتحساب طلا، جواهر و پالتین
                     Ins = _HEAD_EXTENDED.ins, //موضوع صورتحساب //ابطالی , اصلاحی
+                    Insr = insrValue, //قاعده ارسال (ماده ۹)
                     Tins = L_Baseknow_US.First().ECODE,/*"10840014242"*/ //WAS "MCODE" BEFORE //شماره اقتصادی فروشنده //توی نرم افزار شماره ثبت هم در درباره تهیه کنندگان زده
                     Tob = (item.tob is null ? 2 : item.tob), //نوع شخص خریدار
                     Bid = CODEMELI_M/*item.MCODEM*/, //شناسه ملی/ شماره ملی/ شناسه مشارکت مدنی/ کد فراگیر اتباع غیر ایرانی خریدار
@@ -853,17 +893,8 @@ namespace Prg_Moadian.FUNCTIONS
             header.Taxid = L_TAXDTL_US.First().Taxid; //شماره منحصر به فرد مالیاتی
             header.Indatim = (long)L_TAXDTL_US.First().Indatim_Sec; //تاریخ و زمان صدور صورتحساب (میلادی)
 
-            // قاعده ارسال (ماده ۹) — جدول ۸۶ ص۹۳. ملاک، فاصله صدور تا ارسالِ همین
-            // صورتحساب است، نه سن صورتحساب مرجع.
-            int? insrValue = MoadianRules.ResolveInsr(DtNowBase, serverNow);
-
-            // تاریخ و زمان ثبت صورتحساب (Indati2m).
-            // ص۲۸ ردیف ۷: فاصله «تاریخ ثبت صورتحساب» تا ارسال نباید از مهلت مجاز بیشتر
-            // باشد. اگر سند موضوع ماده ۹ باشد و Indati2m روی تاریخ صدورِ گذشته بماند،
-            // همین قاعده نقض می‌شود و پر کردن Insr به‌تنهایی سند را معتبر نمی‌کند.
-            header.Indati2m = (insrValue == 1)
-                ? TaxService.ConvertDateToLong(serverNow)
-                : (long)L_TAXDTL_US.First().Indati2m_Sec; //تاریخ و زمان ایجاد صورتحساب (میلادی)
+            // تاریخ و زمان ثبت صورتحساب (Indati2m) پیش‌تر با توجه به insrValue روی TAXDTL هم تنظیم شده است.
+            header.Indati2m = (long)L_TAXDTL_US.First().Indati2m_Sec; //تاریخ و زمان ایجاد صورتحساب (میلادی)
 
             header.Inty = Convert.ToInt32(L_TAXDTL_US.First().Inty); //(انواع صورتحساب الکترونیکی 1و2و3) نوع صورتحساب
             header.Inno = L_TAXDTL_US.First().Inno; //سریال صورتحساب  //NUMBER	 HEAD_LST
@@ -871,7 +902,7 @@ namespace Prg_Moadian.FUNCTIONS
             header.Irtaxid = irtaxid_RefNum_cancel; //شماره منحصر به فرد مالیاتی صورتحساب مرجع
             header.Inp = Convert.ToInt32(L_TAXDTL_US.First().Inp); //الگوی صورتحساب
             header.Ins = Convert.ToInt32(L_TAXDTL_US.First().Ins); //موضوع صورتحساب
-            header.Insr = insrValue;
+            header.Insr = L_TAXDTL_US.First().Insr;
             header.Tins = L_TAXDTL_US.First().Tins; //شماره اقتصادی فروشنده //ECODE SAZMAN ******************************************************************************************
             header.Tob = Convert.ToInt32(L_TAXDTL_US.First().Tob); //نوع شخص خریدار
             header.Bid = L_TAXDTL_US.First().Bid; //شماره/شناسه ملی/شناسه مشارکت مدنی/کد فراگیر خریدار //MCODEM	SAZMAN
@@ -991,6 +1022,7 @@ namespace Prg_Moadian.FUNCTIONS
             TaxModel.SendInvoicesModel sendInvoicesModel;
             try
             {
+                CL_ScriptUpdateDB.EnsureTaxDtlInsrColumn(dbms);
                 sendInvoicesModel = taxService.SendInvoices(header, bodies, payments, sendUid);
             }
             catch (Exception sendEx) when (MoadianRules.IsOutcomeUnknown(sendEx))
@@ -1078,8 +1110,8 @@ namespace Prg_Moadian.FUNCTIONS
                     IDD_OF_TAXDTL = TheFunctions.GetNewIDD();
 
                     const string insertSql = @"INSERT INTO dbo.TAXDTL (
-Taxid, Indatim, Indati2m, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory, NUMBER, TAG, DATE_N)
-VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @NUMBER, @TAG, @DATE_N);";
+Taxid, Indatim, Indati2m, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Insr, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory, NUMBER, TAG, DATE_N)
+VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Insr, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @NUMBER, @TAG, @DATE_N);";
 
                     var p = new
                     {
@@ -1093,6 +1125,7 @@ VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, 
                         Irtaxid = SafeString(irtaxid_RefNum_cancel, 22), //src_item.Irtaxid
                         src_item.Inp,
                         src_item.Ins,
+                        src_item.Insr,
                         Tins = SafeString(src_item.Tins, 14),
                         src_item.Tob,
                         Bid = SafeString(src_item.Bid, 12),

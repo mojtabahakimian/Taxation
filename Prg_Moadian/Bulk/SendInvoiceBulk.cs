@@ -141,8 +141,9 @@ namespace Prg_Moadian.Bulk
         /// <param name="useCustomDate">استفاده از تاریخ سفارشی</param>
         /// <param name="customDateText">متن تاریخ سفارشی (مثال: 1404/08/24). اگر useCustomDate روشن و این متن خالی یا نامعتبر باشد، هیچ فاکتوری نمی‌رود و همه در Failures با پیام خطا برمی‌گردند (دیگر بی‌صدا تاریخ اصلی فاکتور نمی‌رود).</param>
         /// <param name="sendOptionalItemName">ارسال نام اختیاری کالا/خدمت در فیلد sstt</param>
+        /// <param name="allowArticle9">فعال‌سازی گزینه ارسال موضوع ماده ۹ برای فاکتورهای خارج از مهلت</param>
         public async Task<BulkSendResult> SendAsync(IEnumerable<long> invoiceNumbers, int tag, int? inty_value = default, int? setm_value = default,
-    IProgress<int>? progress = null, bool useCustomDate = false, string customDateText = null, bool sendOptionalItemName = true)
+    IProgress<int>? progress = null, bool useCustomDate = false, string customDateText = null, bool sendOptionalItemName = true, bool allowArticle9 = false)
         {
             _logTag = tag;
             var cer = new CustomExceptErMsg();
@@ -150,6 +151,7 @@ namespace Prg_Moadian.Bulk
             var result = new BulkSendResult();
             var numbers = invoiceNumbers.Distinct().ToList();
             if (!numbers.Any()) return result;
+            if (!DryRun) CL_ScriptUpdateDB.EnsureTaxDtlInsrColumn(_db);
 
             // تاریخ سفارشی نامعتبر: هیچ فاکتوری نرود، نه اینکه بی‌صدا با تاریخ اصلی برود.
             if (useCustomDate && !MoadianRules.TryParseShamsiDate(customDateText, out _, out var customDateError))
@@ -196,7 +198,7 @@ namespace Prg_Moadian.Bulk
             {
                 try
                 {
-                    var (dto, records) = BuildDtoAndRecords(number, tag, inty_value, setm_value, useCustomDate, customDateText, sendOptionalItemName);
+                    var (dto, records) = BuildDtoAndRecords(number, tag, inty_value, setm_value, useCustomDate, customDateText, sendOptionalItemName, allowArticle9);
                     allDtos.Add(dto);
                     allRecords[dto] = records;
                 }
@@ -411,7 +413,7 @@ namespace Prg_Moadian.Bulk
             return prior.Where(p => !nonOriginal.Contains(p.NUMBER)).ToList();
         }
 
-        internal (InvoiceDto Dto, List<TAXDTL> Records) BuildDtoAndRecords(long number, int tag, int? Inty_Value = default, int? Setm_Value = default, bool useCustomDate = false, string customDateText = null, bool sendOptionalItemName = true)
+        internal (InvoiceDto Dto, List<TAXDTL> Records) BuildDtoAndRecords(long number, int tag, int? Inty_Value = default, int? Setm_Value = default, bool useCustomDate = false, string customDateText = null, bool sendOptionalItemName = true, bool allowArticle9 = false)
         {
             // 1. بارگذاری HEAD_LST_EXTENDED
             var headExt = _db.DoGetDataSQL<HEAD_LST_EXTENDED>($"SELECT * FROM dbo.HEAD_LST_EXTENDED WHERE NUMBER={number} AND TGU={tag}").FirstOrDefault();
@@ -825,7 +827,17 @@ namespace Prg_Moadian.Bulk
             var indatim_Timestamp = TaxService.ConvertDateToLong(issueDate);
 
             // 3. قاعده ارسال (ماده ۹) — جدول ۸۶ ص۹۳
-            int? insr = MoadianRules.ResolveInsr(issueDate, serverNow);
+            int? insr = MoadianRules.ResolveInsr(issueDate, serverNow, allowArticle9);
+            if (insr == 1)
+            {
+                int daysPassed = (int)Math.Floor((serverNow - issueDate).TotalDays);
+                string a9Msg = $"فاکتور {number}: {MoadianRules.BuildArticle9WarningMessage(daysPassed: daysPassed)}";
+                if (!Warn(number, MoadianRules.Article9WarningKind, a9Msg))
+                {
+                    RecordFailedInvoiceLocal(number, tag, a9Msg);
+                    throw new InvoiceValidationException(number, a9Msg);
+                }
+            }
 
             // 4. تاریخ و زمان ثبت صورتحساب (Indati2m)
             //
@@ -970,6 +982,7 @@ namespace Prg_Moadian.Bulk
                 Inno = header.Inno,
                 Inp = header.Inp,
                 Ins = header.Ins,
+                Insr = header.Insr,
                 Tins = header.Tins,
                 Tob = header.Tob,
                 Bid = header.Bid,
@@ -1153,7 +1166,7 @@ namespace Prg_Moadian.Bulk
                         var sql = @"
                          INSERT INTO dbo.TAXDTL
                          (
-                             Taxid, Indatim_Sec, Indati2m_Sec, Inty, Inno, Inp, Ins, Tins, Tob,
+                             Taxid, Indatim_Sec, Indati2m_Sec, Inty, Inno, Inp, Ins, Insr, Tins, Tob,
                              Bid, Tinb, Sbc, Bpc, Ft, Crn, Billid, Tprdis, Tdis, Tadis, Tvam,
                              Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd,
                              DATE_N,
@@ -1162,7 +1175,7 @@ namespace Prg_Moadian.Bulk
                          )
                          VALUES
                          (
-                             @Taxid, @Ind1, @Ind2, @Inty, @Inno, @Inp, @Ins, @Tins, @Tob,
+                             @Taxid, @Ind1, @Ind2, @Inty, @Inno, @Inp, @Ins, @Insr, @Tins, @Tob,
                              @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam,
                              @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd,
                              @Date_N,
@@ -1178,6 +1191,7 @@ namespace Prg_Moadian.Bulk
                             ["Inno"] = header.Inno,
                             ["Inp"] = header.Inp,
                             ["Ins"] = header.Ins,
+                            ["Insr"] = header.Insr,
                             ["Tins"] = header.Tins,
                             ["Tob"] = header.Tob,
                             ["Bid"] = header.Bid,
