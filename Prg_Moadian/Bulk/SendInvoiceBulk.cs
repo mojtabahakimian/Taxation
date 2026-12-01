@@ -45,6 +45,17 @@ namespace Prg_Moadian.Bulk
         public string CALLER_NAME { get; set; } = "m";
         public Func<string, bool>? OnValidationWarning { get; set; }
 
+        /// <summary>منبع ردیف‌های MOADIAN_WARNLOG؛ BulkSendRunner (سفیر) عوضش می‌کند.</summary>
+        public string LogSource { get; set; } = WarningLog.SourceBulk;
+
+        private int _logTag = 2;
+
+        private void LogWarning(double? number, string? kind, string? message, string decision)
+        {
+            if (DryRun) return;
+            WarningLog.Write(LogSource, number, _logTag, kind, message, decision, !_isSandbox);
+        }
+
         /// <summary>
         /// هشدارهای ساخت فاکتور را یکجا می‌دهد، نه یکی‌یکی (با ۱۰۰۰ فاکتور، ده‌ها پنجره باز می‌شد
         /// و «لغو» فقط همان یک فاکتور را کنار می‌گذاشت). اگر تنظیم شود، همهٔ فاکتورها بی‌وقفه ساخته
@@ -68,8 +79,14 @@ namespace Prg_Moadian.Bulk
                 _collectedWarnings.Add(new BulkWarning(number, kind, message));
                 return true;
             }
-            return OnValidationWarning != null &&
-                   OnValidationWarning(prompt ?? $"{message}\n\nآیا با این وجود ادامه می‌دهید؟");
+            if (OnValidationWarning == null)
+            {
+                LogWarning(number, kind, message, WarningLog.Excluded + " (بی‌پرسش)");
+                return false;
+            }
+            bool ok = OnValidationWarning(prompt ?? $"{message}\n\nآیا با این وجود ادامه می‌دهید؟");
+            LogWarning(number, kind, message, ok ? WarningLog.Continued : WarningLog.Cancelled);
+            return ok;
         }
 
         /// <summary>
@@ -127,14 +144,17 @@ namespace Prg_Moadian.Bulk
         /// <param name="useCustomDate">استفاده از تاریخ سفارشی</param>
         /// <param name="customDateText">متن تاریخ سفارشی (مثال: 1404/08/24). اگر useCustomDate روشن و این متن خالی یا نامعتبر باشد، هیچ فاکتوری نمی‌رود و همه در Failures با پیام خطا برمی‌گردند (دیگر بی‌صدا تاریخ اصلی فاکتور نمی‌رود).</param>
         /// <param name="sendOptionalItemName">ارسال نام اختیاری کالا/خدمت در فیلد sstt</param>
+        /// <param name="allowArticle9">فعال‌سازی گزینه ارسال موضوع ماده ۹ برای فاکتورهای خارج از مهلت</param>
         public async Task<BulkSendResult> SendAsync(IEnumerable<long> invoiceNumbers, int tag, int? inty_value = default, int? setm_value = default,
-    IProgress<int>? progress = null, bool useCustomDate = false, string customDateText = null, bool sendOptionalItemName = true)
+    IProgress<int>? progress = null, bool useCustomDate = false, string customDateText = null, bool sendOptionalItemName = true, bool allowArticle9 = false)
         {
+            _logTag = tag;
             var cer = new CustomExceptErMsg();
 
             var result = new BulkSendResult();
             var numbers = invoiceNumbers.Distinct().ToList();
             if (!numbers.Any()) return result;
+            if (!DryRun) CL_ScriptUpdateDB.EnsureTaxDtlInsrColumn(_db);
 
             // تاریخ سفارشی نامعتبر: هیچ فاکتوری نرود، نه اینکه بی‌صدا با تاریخ اصلی برود.
             if (useCustomDate && !MoadianRules.TryParseShamsiDate(customDateText, out _, out var customDateError))
@@ -152,7 +172,12 @@ namespace Prg_Moadian.Bulk
                 string msg = MoadianRules.DescribePriorSends(prior) +
                              "\n\n«ادامه و ارسال»: این فاکتورها هم دوباره ارسال شوند." +
                              "\n«لغو ارسال»: این فاکتورها کنار گذاشته شوند و بقیه ارسال شوند.";
-                if (OnValidationWarning == null || !OnValidationWarning(msg))
+                bool sendPrior = OnValidationWarning != null && OnValidationWarning(msg);
+                string priorDecision = OnValidationWarning == null ? WarningLog.Excluded + " (بی‌پرسش)"
+                                     : sendPrior ? WarningLog.Continued : WarningLog.Excluded;
+                foreach (var pn in prior.Select(p => p.NUMBER).Distinct())
+                    LogWarning(pn, "قبلاً ارسال شده", msg, priorDecision);
+                if (!sendPrior)
                 {
                     var skip = prior.Select(p => (long)p.NUMBER).ToHashSet();
                     foreach (var n in skip)
@@ -176,7 +201,7 @@ namespace Prg_Moadian.Bulk
             {
                 try
                 {
-                    var (dto, records) = BuildDtoAndRecords(number, tag, inty_value, setm_value, useCustomDate, customDateText, sendOptionalItemName);
+                    var (dto, records) = BuildDtoAndRecords(number, tag, inty_value, setm_value, useCustomDate, customDateText, sendOptionalItemName, allowArticle9);
                     allDtos.Add(dto);
                     allRecords[dto] = records;
                 }
@@ -214,6 +239,11 @@ namespace Prg_Moadian.Bulk
                 if (shown.Count > 0)
                 {
                     var excluded = OnValidationWarningsBatch!(shown);
+                    // پاسخ کاربر برای هر هشدار فهرست: ادامه، کنار گذاشته، یا لغو کل.
+                    foreach (var w in shown)
+                        LogWarning(w.Number, w.Kind, w.Message,
+                                   excluded == null ? WarningLog.CancelledAll
+                                   : excluded.Contains(w.Number) ? WarningLog.Excluded : WarningLog.Continued);
                     if (excluded == null)
                     {
                         // لغو کل ارسال: هیچ فاکتوری نمی‌رود و چیزی هم در دیتابیس ثبت نمی‌شود.
@@ -278,8 +308,16 @@ namespace Prg_Moadian.Bulk
                         }
                         else if (response.Body.Errors != null && response.Body.Errors.Any())
                         {
-                            // اگر Detail نال بود، ErrorCode را نشان بده
-                            batchErrorMessage = string.Join(" | ", response.Body.Errors.Select(e => !string.IsNullOrEmpty(e.Detail) ? e.Detail : e.ErrorCode));
+                            // اگر Detail نال بود، ErrorCode را نشان بده.
+                            // خطای سطح درخواست (مثلاً HTTP 500) را سامانه با «code» و «message» می‌فرستد، ولی
+                            // ErrorModel ِ SDK ۰.۰.۳۴ «errorCode» و «detail» می‌خواند؛ هر دو خالی می‌رسند و
+                            // پیام کاربر و TheError خالی می‌شد. شاهد: سندباکس ۱۴۰۵/۰۸/۱۳، فاکتور ۹۸۸۴ —
+                            // جواب خام HTTP 500، کد 5199 «خطای غیر منتظره‌ای در انجام درخواست رخ داد».
+                            // پاسخ خام از SDK در دسترس نیست؛ دست‌کم وضعیت HTTP را بگو. رفتار (FAILED) عوض نشده.
+                            batchErrorMessage = DescribeRequestErrors(response.Status,
+                                response.Body.Errors.Select(e => !string.IsNullOrWhiteSpace(e?.Detail) ? e!.Detail : e?.ErrorCode));
+                            try { CL_Generaly.DoGetwriteAppenLog($"[BulkSend] request error: HTTP {response.Status}, {response.Body.Errors.Count} error(s): {batchErrorMessage}"); }
+                            catch (Exception) { }
                         }
                         else if (response.Body.Result == null || !response.Body.Result.Any())
                         {
@@ -378,7 +416,7 @@ namespace Prg_Moadian.Bulk
             return prior.Where(p => !nonOriginal.Contains(p.NUMBER)).ToList();
         }
 
-        internal (InvoiceDto Dto, List<TAXDTL> Records) BuildDtoAndRecords(long number, int tag, int? Inty_Value = default, int? Setm_Value = default, bool useCustomDate = false, string customDateText = null, bool sendOptionalItemName = true)
+        internal (InvoiceDto Dto, List<TAXDTL> Records) BuildDtoAndRecords(long number, int tag, int? Inty_Value = default, int? Setm_Value = default, bool useCustomDate = false, string customDateText = null, bool sendOptionalItemName = true, bool allowArticle9 = false)
         {
             // 1. بارگذاری HEAD_LST_EXTENDED
             var headExt = _db.DoGetDataSQL<HEAD_LST_EXTENDED>($"SELECT * FROM dbo.HEAD_LST_EXTENDED WHERE NUMBER={number} AND TGU={tag}").FirstOrDefault();
@@ -531,6 +569,21 @@ namespace Prg_Moadian.Bulk
                     {
                         RecordFailedInvoiceLocal(number, tag, errMsg);
                         throw new InvoiceValidationException(number, errMsg);
+                    }
+                }
+
+                // «حقیقی» ولی با نشانهٔ حقوقی (حوالهٔ ۱۰۲۴۲ یزدسپار). هشدار است، نه بلاک؛
+                // اگر هیچ callbackی نیست، فقط لاگ و ادامه (MoadianRules.LooksLikeLegalEntity).
+                if (MoadianRules.LooksLikeLegalEntity(tobValue, lines.First().MCODEM, lines.First().HESAB, out var entityWarning))
+                {
+                    string msg = $"فاکتور {number}: {entityWarning}";
+                    bool canAsk = _collectedWarnings != null || OnValidationWarning != null;
+                    if (!canAsk)
+                        LogWarning(number, "نوع شخص خریدار", msg, WarningLog.NoPrompt);
+                    else if (!Warn(number, "نوع شخص خریدار", msg))
+                    {
+                        RecordFailedInvoiceLocal(number, tag, msg);
+                        throw new InvoiceValidationException(number, msg);
                     }
                 }
             }
@@ -777,7 +830,17 @@ namespace Prg_Moadian.Bulk
             var indatim_Timestamp = TaxService.ConvertDateToLong(issueDate);
 
             // 3. قاعده ارسال (ماده ۹) — جدول ۸۶ ص۹۳
-            int? insr = MoadianRules.ResolveInsr(issueDate, serverNow);
+            int? insr = MoadianRules.ResolveInsr(issueDate, serverNow, allowArticle9);
+            if (insr == 1)
+            {
+                int daysPassed = (int)Math.Floor((serverNow - issueDate).TotalDays);
+                string a9Msg = $"فاکتور {number}: {MoadianRules.BuildArticle9WarningMessage(daysPassed: daysPassed)}";
+                if (!Warn(number, MoadianRules.Article9WarningKind, a9Msg))
+                {
+                    RecordFailedInvoiceLocal(number, tag, a9Msg);
+                    throw new InvoiceValidationException(number, a9Msg);
+                }
+            }
 
             // 4. تاریخ و زمان ثبت صورتحساب (Indati2m)
             //
@@ -922,6 +985,7 @@ namespace Prg_Moadian.Bulk
                 Inno = header.Inno,
                 Inp = header.Inp,
                 Ins = header.Ins,
+                Insr = header.Insr,
                 Tins = header.Tins,
                 Tob = header.Tob,
                 Bid = header.Bid,
@@ -1037,6 +1101,24 @@ namespace Prg_Moadian.Bulk
             }
         }
 
+        /// <summary>
+        /// متن خطای سطح درخواست برای کاربر و TheError. اگر SDK متن و کد را خالی داد (بالا را ببینید)،
+        /// به جای رشتهٔ خالی، وضعیت HTTP و راهنمای کوتاه برمی‌گردد. هرگز خالی برنمی‌گرداند.
+        /// </summary>
+        public static string DescribeRequestErrors(int httpStatus, IEnumerable<string?> parts)
+        {
+            var readable = (parts ?? Enumerable.Empty<string?>())
+                .Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p!.Trim()).Distinct().ToList();
+            if (readable.Count > 0)
+                return string.Join(" | ", readable);
+
+            if (httpStatus >= 500)
+                return $"سامانهٔ مؤدیان با خطای داخلی پاسخ داد (HTTP {httpStatus}) و متن خطا قابل خواندن نبود. " +
+                       "این خطا از سمت سرور سامانه است و معمولاً گذراست؛ صورتحساب به صف نرفته است. کمی بعد دوباره ارسال کنید.";
+            return $"سامانهٔ مؤدیان درخواست را رد کرد (HTTP {httpStatus}) ولی متن خطا قابل خواندن نبود. " +
+                   "صورتحساب به صف نرفته است. اگر تکرار شد، تنظیمات حافظهٔ مالیاتی و کلید را بررسی کنید.";
+        }
+
         /// <returns>شمارهٔ فاکتورهایی که سامانه پاسخ داد ولی uid آن‌ها در پاسخ نبود.</returns>
         private List<long> PersistChunk(List<InvoiceDto> sent, List<List<TAXDTL>> recordsSets, List<string> sentUids, IEnumerable<PacketResponse> responses, int tag, bool outcomeUnknown = false)
         {
@@ -1087,21 +1169,21 @@ namespace Prg_Moadian.Bulk
                         var sql = @"
                          INSERT INTO dbo.TAXDTL
                          (
-                             Taxid, Indatim_Sec, Indati2m_Sec, Inty, Inno, Inp, Ins, Tins, Tob,
+                             Taxid, Indatim_Sec, Indati2m_Sec, Inty, Inno, Inp, Ins, Insr, Tins, Tob,
                              Bid, Tinb, Sbc, Bpc, Ft, Crn, Billid, Tprdis, Tdis, Tadis, Tvam,
                              Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd,
                              DATE_N,
                              NUMBER, TAG, Sstid, Sstt, Mu, Am, Fee, Prdis, Dis, Adis, Vra, Vam, Tsstam,
-                             UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory, IDD, REMARKS
+                             UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory, IDD, REMARKS, TheError
                          )
                          VALUES
                          (
-                             @Taxid, @Ind1, @Ind2, @Inty, @Inno, @Inp, @Ins, @Tins, @Tob,
+                             @Taxid, @Ind1, @Ind2, @Inty, @Inno, @Inp, @Ins, @Insr, @Tins, @Tob,
                              @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam,
                              @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd,
                              @Date_N,
                              @Number, @Tag, @Sstid, @Sstt, @Mu, @Am, @Fee, @Prdis, @Dis, @Adis, @Vra, @Vam, @Tsstam,
-                             @UID, @Ref, @Status, @Api, @Mem, @IDD, N'Bulk'
+                             @UID, @Ref, @Status, @Api, @Mem, @IDD, N'Bulk', @Err
                          )";
                         var p = new Dictionary<string, object>
                         {
@@ -1112,6 +1194,7 @@ namespace Prg_Moadian.Bulk
                             ["Inno"] = header.Inno,
                             ["Inp"] = header.Inp,
                             ["Ins"] = header.Ins,
+                            ["Insr"] = header.Insr,
                             ["Tins"] = header.Tins,
                             ["Tob"] = header.Tob,
                             ["Bid"] = header.Bid,
@@ -1154,7 +1237,13 @@ namespace Prg_Moadian.Bulk
                             ["Status"] = status,
                             ["Api"] = _isSandbox ? 0 : 1,
                             ["Mem"] = _memoryId,
-                            ["IDD"] = idd
+                            ["IDD"] = idd,
+                            // علت شکستِ سطح درخواست (بی‌کد رهگیری). قبلاً اصلاً ذخیره نمی‌شد و در پنجرهٔ
+                            // پیگیری فقط «ناموفق» بی‌دلیل دیده می‌شد. ارسالی که به صف رفته (PENDING) خالی می‌ماند
+                            // تا استعلام آن را پر کند.
+                            ["Err"] = status == "PENDING" || string.IsNullOrWhiteSpace(resp?.ErrorDetail)
+                                ? null   // Dapper: null، نه DBNull (DBNull را به‌عنوان پارامتر نمی‌پذیرد)
+                                : (resp!.ErrorDetail.Length > 4000 ? resp.ErrorDetail.Substring(0, 4000) : resp.ErrorDetail)
                         };
                         _db.DoExecuteSQL(sql, p);
                     }

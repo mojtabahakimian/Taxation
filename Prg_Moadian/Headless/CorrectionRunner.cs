@@ -176,7 +176,7 @@ namespace Prg_Moadian.Headless
                 if (!isEbtali)
                 {
                     var liveSibling = cn.Query<TAXDTL>(
-                        "SELECT TOP 1 Taxid, Ins, TheStatus FROM dbo.TAXDTL WHERE Irtaxid = @ref AND Ins IN (2, 4) AND TheStatus IN (N'SUCCESS', N'PENDING')",
+                        "SELECT TOP 1 Taxid, Ins, TheStatus FROM dbo.TAXDTL WHERE Irtaxid = @ref AND Ins IN (2, 4) AND TheStatus IN (N'SUCCESS', N'PENDING', N'EXPIRED')",
                         new { @ref = irtaxid }).FirstOrDefault();
                     if (liveSibling != null)
                         w.Add("روی این صورتحساب مرجع قبلا یک " + (liveSibling.Ins == 2 ? "اصلاحی" : "برگشت از فروش") +
@@ -190,7 +190,7 @@ namespace Prg_Moadian.Headless
                 }
 
                 var previous = cn.Query<TAXDTL>(
-                    "SELECT TOP 1 Taxid, Ins, TheStatus FROM dbo.TAXDTL WHERE Irtaxid = @ref AND Ins = 3 AND TheStatus IN (N'SUCCESS', N'PENDING')",
+                    "SELECT TOP 1 Taxid, Ins, TheStatus FROM dbo.TAXDTL WHERE Irtaxid = @ref AND Ins = 3 AND TheStatus IN (N'SUCCESS', N'PENDING', N'EXPIRED')",
                     new { @ref = irtaxid }).FirstOrDefault();
                 if (previous != null)
                     w.Add("روی این صورتحساب مرجع قبلا یک ابطالی با وضعیت «" + previous.TheStatus + "» ثبت شده است (شماره مالیاتی " + previous.Taxid +
@@ -205,7 +205,7 @@ namespace Prg_Moadian.Headless
         /// <summary>
         /// بقیه‌ی BTN_SEND_Click، بعد از Validate و تأییدِ کاربر. ردیف‌ها همان Draft.Rows ِ محاسبه‌شده‌اند.
         /// </summary>
-        public static Result Send(string connectionString, bool mainSystem, Draft draft, DateTime? customIssueDate, string? taxUrlOverride = null)
+        public static Result Send(string connectionString, bool mainSystem, Draft draft, DateTime? customIssueDate, string? taxUrlOverride = null, bool allowArticle9 = false)
         {
             var result = new Result();
             var TAXDTL_DATA = draft.Rows;
@@ -220,6 +220,7 @@ namespace Prg_Moadian.Headless
                 string? memoryId = null;
                 try
                 {
+                    CL_ScriptUpdateDB.EnsureTaxDtlInsrColumn(connectionString);
                     Recalculate(TAXDTL_DATA);
 
                     var dbms = new CL_CCNNMANAGER();
@@ -237,7 +238,8 @@ namespace Prg_Moadian.Headless
                     var now = TimeZoneInfo.ConvertTimeFromUtc(nowUtcOffset.UtcDateTime, iranTZ);
                     DateTime issueDateForTaxId = customIssueDate ?? now;
                     long indatim = customIssueDate is { } cd ? TaxService.ConvertDateToLong(cd) : nowUtcOffset.ToUnixTimeMilliseconds();
-                    long indatim2 = indatim;
+                    int? insrValue = MoadianRules.ResolveInsr(issueDateForTaxId, now, allowArticle9);
+                    long indatim2 = (insrValue == 1) ? nowUtcOffset.ToUnixTimeMilliseconds() : indatim;
 
                     taxidNew = taxService.RequestTaxId(memoryId!, issueDateForTaxId);
                     foreach (var taxrow in TAXDTL_DATA)
@@ -245,9 +247,10 @@ namespace Prg_Moadian.Headless
                         taxrow.Taxid = taxidNew;
                         taxrow.Indatim_Sec = indatim;
                         taxrow.Indati2m_Sec = indatim2;
+                        taxrow.Insr = insrValue;
                     }
 
-                    var (header, bodies) = BuildPayload(TAXDTL_DATA, taxidNew, indatim, indatim2, MoadianRules.ResolveInsr(issueDateForTaxId, now), IsEbtali);
+                    var (header, bodies) = BuildPayload(TAXDTL_DATA, taxidNew, indatim, indatim2, insrValue, IsEbtali);
                     var payments = new List<TaxModel.InvoiceModel.Payment>();
                     ResendRunner.WriteJsonLog(header, bodies, payments);
 
@@ -360,8 +363,8 @@ namespace Prg_Moadian.Headless
         private static void Insert(string cs, List<TAXDTL> rows, string taxidNew, bool mainSystem, string? memoryId)
         {
             const string insertSql = @"INSERT INTO dbo.TAXDTL (
-Taxid, Indatim, Indati2m, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory, NUMBER, TAG, DATE_N)
-VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @NUMBER, @TAG, @DATE_N);";
+Taxid, Indatim, Indati2m, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Insr, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory, NUMBER, TAG, DATE_N)
+VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Insr, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @NUMBER, @TAG, @DATE_N);";
             const int timeout = 300;
             byte api = (byte)(mainSystem ? 1 : 0);
 
@@ -381,7 +384,7 @@ VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, 
                         src_item.Indatim_Sec, src_item.Indati2m_Sec, src_item.Inty,
                         Inno = CL_MOADIAN.SafeString(src_item.Inno, 10),
                         Irtaxid = CL_MOADIAN.SafeString(src_item.Irtaxid, 22),
-                        src_item.Inp, src_item.Ins,
+                        src_item.Inp, src_item.Ins, src_item.Insr,
                         Tins = CL_MOADIAN.SafeString(src_item.Tins, 14),
                         src_item.Tob,
                         Bid = CL_MOADIAN.SafeString(src_item.Bid, 12),

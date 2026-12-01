@@ -41,6 +41,14 @@ namespace Prg_Moadian.Headless
             public string? TaxUrlOverride { get; set; }
             /// <summary>هر پرسش «ادامه می‌دهید؟». null یعنی هیچ پرسشی تأیید نشود.</summary>
             public Func<string, bool>? Confirm { get; set; }
+            /// <summary>
+            /// تصمیم ماده ۹ برای ارسال خارج از مهلت: true = ارسال با Insr=1، false = ارسال عادی بدون ماده ۹، null = توقف و پرسش.
+            /// </summary>
+            public bool? Article9Choice { get; set; }
+            /// <summary>کال‌بک اختیاری برای تصمیم ماده ۹.</summary>
+            public Func<string, CL_MOADIAN.Article9Decision>? ConfirmArticle9 { get; set; }
+            /// <summary>نام کاربر میزبان برای ثبت در سابقه هشدارها (MOADIAN_WARNLOG).</summary>
+            public string? AppUser { get; set; }
         }
 
         public sealed class Result
@@ -49,6 +57,8 @@ namespace Prg_Moadian.Headless
             public bool Sent { get; set; }
             /// <summary>اجرا روی این پرسش ایستاد؛ با تأییدش دوباره صدا بزنید.</summary>
             public string? Question { get; set; }
+            /// <summary>اگر ارسال روی پرسش سه‌گزینه‌ای ماده ۹ ایستاد، متن آن اینجاست.</summary>
+            public string? Article9Question { get; set; }
             /// <summary>خطای متوقف‌کننده، به زبان کاربر.</summary>
             public string? Error { get; set; }
             /// <summary>خطاها یا پیام‌های جزئی (کالای بی‌شناسه، پیام‌های استعلام).</summary>
@@ -86,6 +96,8 @@ namespace Prg_Moadian.Headless
 
             string? savedUrl = CL_MOADIAN.TaxURL;
             string savedMode = CL_Generaly.MrCorrect;
+            string? savedAppUser = WarningLog.AppUser;
+            bool savedDefer = CL_MOADIAN.DeferWarningLogOnCancel;
             CL_CCNNMANAGER dbms;
             try
             {
@@ -104,6 +116,8 @@ namespace Prg_Moadian.Headless
                 ResetState();
                 CL_MOADIAN.TaxURL = request.TaxUrlOverride
                                     ?? (request.MainSystem ? MainUrl : SandboxUrl);
+                WarningLog.AppUser = request.AppUser;
+                CL_MOADIAN.DeferWarningLogOnCancel = request.ConfirmArticle9 is null;
 
                 CL_ScriptUpdateDB.Go(); // مثل Payewin: ستون‌ها و جدول‌های TAXDTL به‌روز شوند
 
@@ -116,13 +130,34 @@ namespace Prg_Moadian.Headless
                 if (head?.inty is null)
                     throw new NullyExceptiony("HEAD_EXTENDED is null");
 
-                if (CL_MOADIAN.TaxURL == MainUrl && !PriorSendsConfirmed(dbms, head, number, tag, factorNum, Ask))
+                // پرسش‌های «قبلاً ارسال شده» در هسته نیستند؛ جوابشان را همین‌جا ثبت می‌کنیم.
+                // پرسش‌های هسته را خود CL_MOADIAN.AskUser ثبت می‌کند.
+                bool AskAndLog(string q)
+                {
+                    bool ok = Ask(q);
+                    if (ok || !CL_MOADIAN.DeferWarningLogOnCancel)
+                        WarningLog.Write(WarningLog.SourceSafirSingle, number, tag, "قبلاً ارسال شده", q,
+                                         ok ? WarningLog.Continued : WarningLog.Cancelled, WarningLog.IsMain(CL_MOADIAN.TaxURL));
+                    return ok;
+                }
+                if (CL_MOADIAN.TaxURL == MainUrl && !PriorSendsConfirmed(dbms, head, number, tag, factorNum, AskAndLog))
                 {
                     result.Question = unanswered;
                     return result;
                 }
 
                 CL_MOADIAN.OnValidationWarning = Ask;
+                CL_MOADIAN.AllowArticle9 = false;
+                CL_MOADIAN.OnArticle9Confirm = msg =>
+                {
+                    if (request.ConfirmArticle9 != null) return request.ConfirmArticle9(msg);
+                    if (request.Article9Choice is true) return CL_MOADIAN.Article9Decision.SendAsArticle9;
+                    if (request.Article9Choice is false) return CL_MOADIAN.Article9Decision.SendNormalWithoutArticle9;
+                    result.Article9Question = msg;
+                    unanswered ??= msg;
+                    return CL_MOADIAN.Article9Decision.Cancel;
+                };
+                CL_MOADIAN.LogSource = WarningLog.SourceSafirSingle;
                 CL_MOADIAN.DoSendInvoice(new[] { $"{number}_{tag}_{request.Caller}" });
             }
             catch (Exception er)
@@ -139,6 +174,11 @@ namespace Prg_Moadian.Headless
             finally
             {
                 CL_MOADIAN.OnValidationWarning = null;
+                CL_MOADIAN.OnArticle9Confirm = null;
+                CL_MOADIAN.AllowArticle9 = false;
+                CL_MOADIAN.LogSource = WarningLog.SourceSingle;
+                CL_MOADIAN.DeferWarningLogOnCancel = savedDefer;
+                WarningLog.AppUser = savedAppUser;
                 CL_MOADIAN.TaxURL = savedUrl;
                 CL_Generaly.MrCorrect = savedMode;
             }
@@ -182,7 +222,7 @@ namespace Prg_Moadian.Headless
             if (head.ins == 1) //اصلی
             {
                 var sent = dbms.DoGetDataSQL<string>(
-                    $"SELECT TheStatus FROM dbo.TAXDTL WHERE ApiTypeSent = 1 AND Ins = 1 AND TheStatus IN ('SUCCESS', 'PENDING', 'UNKNOWN') AND NUMBER = {number} AND TAG = {tag}  ").ToList();
+                    $"SELECT TheStatus FROM dbo.TAXDTL WHERE ApiTypeSent = 1 AND Ins = 1 AND TheStatus IN ('SUCCESS', 'PENDING', 'UNKNOWN', 'EXPIRED') AND NUMBER = {number} AND TAG = {tag}  ").ToList();
                 if (sent.Count > 0)
                 {
                     if (sent.Contains("SUCCESS"))
@@ -191,6 +231,8 @@ namespace Prg_Moadian.Headless
                         return ask($"این صورت حساب اصلی (فروش) به شماره (حواله) {factorNum} قبلا ارسال شده اما وضعیت آن هنوز در انتظار (PENDING) است , آیا مایلید مجددا ارسال کنید ؟");
                     if (sent.Contains("UNKNOWN"))
                         return ask($"این صورت حساب اصلی (فروش) به شماره (حواله) {factorNum} قبلا ارسال شده اما پاسخ سامانه دریافت نشده و وضعیتش نامعلوم است. ممکن است در کارپوشه ثبت شده باشد. توصیه میشود ابتدا با شماره مالیاتی در کارپوشه جستجو کنید , آیا مایلید مجددا ارسال کنید ؟");
+                    if (sent.Contains("EXPIRED"))
+                        return ask($"این صورت حساب اصلی (فروش) به شماره (حواله) {factorNum} قبلا ارسال شده اما وضعیت آن بیش از ۳۱ روز روشن نشد و منقضی (EXPIRED) شده است. ممکن است در کارپوشه ثبت شده باشد. توصیه میشود ابتدا با شماره مالیاتی در کارپوشه جستجو کنید , آیا مایلید مجددا ارسال کنید ؟");
                 }
                 return true;
             }
@@ -216,6 +258,8 @@ namespace Prg_Moadian.Headless
                 ok = ask($"این صورت حساب از نوع {kind} به شماره (حواله) {factorNum} قبلا با موفقیت ارسال و در سامانه ثبت شده , آیا میخواهید مجددا ارسال کنید ؟");
             else if (prior.Contains("UNKNOWN"))
                 ok = ask($"این صورت حساب {kindShort} به شماره (حواله) {factorNum} قبلا ارسال شده اما پاسخ سامانه دریافت نشده و وضعیتش نامعلوم است. ممکن است در کارپوشه ثبت شده باشد. توصیه میشود ابتدا با شماره مالیاتی در کارپوشه جستجو کنید , آیا مایلید مجددا ارسال کنید ؟");
+            else if (prior.Contains("EXPIRED"))
+                ok = ask($"این صورت حساب {kind} به شماره (حواله) {factorNum} قبلا ارسال شده اما وضعیت آن بیش از ۳۱ روز روشن نشد و منقضی (EXPIRED) شده است. ممکن است در کارپوشه ثبت شده باشد. توصیه میشود ابتدا با شماره مالیاتی در کارپوشه جستجو کنید , آیا مایلید مجددا ارسال کنید ؟");
             else if (prior.Contains("FAILED"))
                 ok = ask($"این صورت حساب {kindShort} به شماره (حواله) {factorNum} قبلا ارسال شده اما وضعیت آن در ناموفق (FAILED) شده است , گاهی اوقات به دلیل اشکالات سامانه , میتواند صورت حسابی که ناموفق خورده نیز در کارپوشه ثبت شده باشد لزا پیشنهاد میشود قبل از ارسال , با شماره مالیاتی در کارپوشه جستجو کنید ,آیا مایلید مجددا ارسال کنید ؟");
             if (!ok) return false;
@@ -258,6 +302,8 @@ namespace Prg_Moadian.Headless
             CL_MOADIAN.ResetState();
             CL_MOADIAN.IDD_OF_TAXDTL = -1;
             CL_MOADIAN.OnValidationWarning = null;
+            CL_MOADIAN.OnArticle9Confirm = null;
+            CL_MOADIAN.AllowArticle9 = false;
             CL_ERRLST.ERROR_BODY_LST.Clear();
             foreach (var e in CL_ERRLST.ERROR_MAIN_LST) e.ER_HAPPENED = false;
             FactorInfoSent.TaxID = null!;

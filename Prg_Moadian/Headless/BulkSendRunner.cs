@@ -36,12 +36,16 @@ namespace Prg_Moadian.Headless
             /// <summary>مثلاً 1405/08/07.</summary>
             public string? CustomDate { get; set; }
             public bool SendOptionalItemName { get; set; } = true;
+            /// <summary>ارسال موضوع ماده ۹ برای فاکتورهای خارج از مهلت (نیازمند تأیید هشدار در میزبان).</summary>
+            public bool AllowArticle9 { get; set; } = false;
             /// <summary>فقط برای تست با سرورِ ساختگی.</summary>
             public string? TaxUrlOverride { get; set; }
             public Func<string, bool>? Confirm { get; set; }
             public Func<IReadOnlyList<BulkWarning>, ISet<long>?>? ReviewWarnings { get; set; }
             /// <summary>درصدِ پیشرفت (۰ تا ۱۰۰)، همان که Grpsend نشان می‌دهد.</summary>
             public IProgress<int>? Progress { get; set; }
+            /// <summary>نام کاربر میزبان برای ثبت در سابقه هشدارها (MOADIAN_WARNLOG).</summary>
+            public string? AppUser { get; set; }
         }
 
         public sealed class Result
@@ -71,6 +75,7 @@ namespace Prg_Moadian.Headless
             var result = new Result();
             string? savedUrl = CL_MOADIAN.TaxURL;
             string savedMode = CL_Generaly.MrCorrect;
+            string? savedAppUser = WarningLog.AppUser;
             try
             {
                 CL_CCNNMANAGER db;
@@ -88,6 +93,7 @@ namespace Prg_Moadian.Headless
                 SingleSendRunner.ResetState();
                 CL_MOADIAN.TaxURL = request.TaxUrlOverride
                                     ?? (request.MainSystem ? SingleSendRunner.MainUrl : SingleSendRunner.SandboxUrl);
+                WarningLog.AppUser = request.AppUser;
                 CL_ScriptUpdateDB.Go();
 
                 SendInvoiceBulk bulk;
@@ -97,7 +103,8 @@ namespace Prg_Moadian.Headless
                     {
                         CALLER_NAME = request.Caller,
                         OnValidationWarning = request.Confirm ?? (_ => false),
-                        OnValidationWarningsBatch = request.ReviewWarnings
+                        OnValidationWarningsBatch = request.ReviewWarnings,
+                        LogSource = WarningLog.SourceSafirBulk
                     };
                 }
                 catch (Exception ex)
@@ -108,7 +115,7 @@ namespace Prg_Moadian.Headless
                 }
 
                 var r = await bulk.SendAsync(request.Numbers, request.Tag, request.Inty, request.Setm, request.Progress,
-                                             request.UseCustomDate, request.CustomDate ?? "", request.SendOptionalItemName)
+                                             request.UseCustomDate, request.CustomDate ?? "", request.SendOptionalItemName, request.AllowArticle9)
                                   .ConfigureAwait(false);
                 result.Success = r.Success;
                 foreach (var kv in r.Failures) result.Failures[kv.Key] = kv.Value;
@@ -123,6 +130,7 @@ namespace Prg_Moadian.Headless
             {
                 CL_MOADIAN.TaxURL = savedUrl;
                 CL_Generaly.MrCorrect = savedMode;
+                WarningLog.AppUser = savedAppUser;
             }
         }
     }

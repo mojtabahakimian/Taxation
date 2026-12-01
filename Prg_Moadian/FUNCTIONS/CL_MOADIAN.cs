@@ -35,6 +35,37 @@ namespace Prg_Moadian.FUNCTIONS
 
         public static Func<string, bool>? OnValidationWarning { get; set; }
 
+        public enum Article9Decision
+        {
+            Cancel = 0,
+            SendAsArticle9 = 1,
+            SendNormalWithoutArticle9 = 2
+        }
+
+        /// <summary>تأیید صریح کاربر برای ارسال موضوع ماده ۹ (فقط رابط کاربری دسکتاپ تنظیم می‌کند).</summary>
+        public static Func<string, Article9Decision>? OnArticle9Confirm { get; set; }
+
+        /// <summary>مجوز صریح ارسال ماده ۹ بدون پرسش (برای تست یا فراخوانی دارای تأیید قبلی).</summary>
+        public static bool AllowArticle9 { get; set; }
+
+        /// <summary>وقتی میزبان با اجرای دومرحله‌ای پاسخ لغو را به شکل توقف برای پرسش می‌گیرد، جواب لغو را ثبت نکن.</summary>
+        internal static bool DeferWarningLogOnCancel { get; set; }
+
+        /// <summary>منبع ردیف‌های MOADIAN_WARNLOG؛ SingleSendRunner (سفیر) عوضش می‌کند.</summary>
+        public static string LogSource { get; set; } = WarningLog.SourceSingle;
+
+        /// <summary>
+        /// پرسیدن «ادامه می‌دهید؟» از میزبان، و ثبت جواب در MOADIAN_WARNLOG. همهٔ پرسش‌های این کلاس از
+        /// اینجا می‌گذرند؛ صدا زدن مستقیم OnValidationWarning جواب را بی‌سابقه می‌گذارد.
+        /// </summary>
+        private static bool AskUser(string question)
+        {
+            bool ok = OnValidationWarning!(question);
+            if (ok || !DeferWarningLogOnCancel)
+                WarningLog.Write(LogSource, NUMBER, TAG, null, question, ok ? WarningLog.Continued : WarningLog.Cancelled, WarningLog.IsMain(TaxURL));
+            return ok;
+        }
+
         public static int IDD_OF_TAXDTL { get; set; } = -1;
 
         public static string CALLER_NAME { get; set; }
@@ -343,7 +374,7 @@ namespace Prg_Moadian.FUNCTIONS
                     TaxURL == "https://tp.tax.gov.ir/req/api/");
                 if (prior.Count > 0 &&
                     (OnValidationWarning == null ||
-                     !OnValidationWarning($"{MoadianRules.DescribePriorSends(prior)}\n\nآیا با این وجود ادامه می‌دهید؟")))
+                     !AskUser($"{MoadianRules.DescribePriorSends(prior)}\n\nآیا با این وجود ادامه می‌دهید؟")))
                 {
                     throw new NullyExceptiony($"ارسال فاکتور {NUMBER} لغو شد: قبلاً ارسال شده است.");
                 }
@@ -398,7 +429,34 @@ namespace Prg_Moadian.FUNCTIONS
                     src_Indatim = TaxService.ConvertDateToLong(DtNowBase);
                     break;
             }
-            src_Indati2m = TaxService.ConvertDateToLong(DtNowBase); //فیلدی صرفا برای مقایسه فاصله زمانی ثبت فاکتور تا مرحله ارسال توسط برنامه البته اینجا معنی نداره
+            bool allowArticle9 = AllowArticle9 || MoadianRules.AutoArticle9;
+            if (!allowArticle9 && MoadianRules.IsArticle9(DtNowBase, serverNow) && OnArticle9Confirm != null)
+            {
+                int daysPassed = (int)Math.Floor((serverNow - DtNowBase).TotalDays);
+                string a9Msg = MoadianRules.BuildArticle9WarningMessage(daysPassed: daysPassed) +
+                               "\n\n• «ارسال با ماده ۹»: با Insr=1 و تاریخ ثبت جاری ارسال شود.\n" +
+                               "• «ارسال عادی (بدون ماده ۹)»: بدون Insr ادامه یابد (ممکن است سامانه رد کند).\n" +
+                               "• بستن پنجره (×): لغو کامل ارسال.";
+                var decision = OnArticle9Confirm(a9Msg);
+                string loggedDecision = decision switch
+                {
+                    Article9Decision.SendAsArticle9 => "ادامه با ماده ۹",
+                    Article9Decision.SendNormalWithoutArticle9 => "ادامه عادی (بدون ماده ۹)",
+                    _ => WarningLog.Cancelled
+                };
+                if (decision != Article9Decision.Cancel || !DeferWarningLogOnCancel)
+                    WarningLog.Write(LogSource, NUMBER, TAG, MoadianRules.Article9WarningKind, a9Msg,
+                        loggedDecision, WarningLog.IsMain(TaxURL));
+                if (decision == Article9Decision.Cancel)
+                    throw new NullyExceptiony("ارسال صورتحساب توسط کاربر لغو شد.");
+                allowArticle9 = (decision == Article9Decision.SendAsArticle9);
+            }
+            int? insrValue = MoadianRules.ResolveInsr(DtNowBase, serverNow, allowArticle9);
+
+            // ص۲۸ ردیف ۷: در ماده ۹ تاریخ ثبت باید لحظه جاری سرور باشد (هم در ارسال و هم در TAXDTL).
+            src_Indati2m = (insrValue == 1)
+                ? TaxService.ConvertDateToLong(serverNow)
+                : TaxService.ConvertDateToLong(DtNowBase); //فیلدی صرفا برای مقایسه فاصله زمانی ثبت فاکتور تا مرحله ارسال توسط برنامه البته اینجا معنی نداره
 
 
             string ECODE_M = null; //کد اقتصادی : Tinb
@@ -422,7 +480,7 @@ namespace Prg_Moadian.FUNCTIONS
                 // اقتصادی ۱۴ رقمی به خطای «Over Length 11» می‌خورد و اصلاً ارسال نمی‌شد.
                 if (!MoadianRules.ValidateBuyer(1, _HEAD_EXTENDED?.inp ?? 1, tobValue, ECODE_M, CODEMELI_M, _HEAD_EXTENDED?.bpc, out var buyerError))
                 {
-                    if (OnValidationWarning != null && OnValidationWarning($"{buyerError}\n\nآیا با این وجود ادامه می‌دهید؟"))
+                    if (OnValidationWarning != null && AskUser($"{buyerError}\n\nآیا با این وجود ادامه می‌دهید؟"))
                     {
                         // کاربر آگاهانه ادامه داد
                     }
@@ -430,6 +488,22 @@ namespace Prg_Moadian.FUNCTIONS
                     {
                         RecordFailedInvoiceLocal(NUMBER, TAG, buyerError);
                         throw new NullyExceptiony(buyerError);
+                    }
+                }
+
+                // «حقیقی» ولی با نشانهٔ حقوقی (حوالهٔ ۱۰۲۴۲ یزدسپار). هشدار است، نه بلاک؛
+                // بدون پرسنده فقط لاگ و ادامه (MoadianRules.LooksLikeLegalEntity).
+                var _buyerRow = L_DRV_TBL_US.FirstOrDefault();
+                if (MoadianRules.LooksLikeLegalEntity(tobValue, _buyerRow?.MCODEM, _buyerRow?.HESAB, out var entityWarning))
+                {
+                    bool _goOn = OnValidationWarning == null ||
+                                 AskUser($"{entityWarning}\n\nآیا با این وجود ادامه می‌دهید؟");
+                    if (OnValidationWarning == null)   // پرسیده‌ها را AskUser ثبت کرده است
+                        WarningLog.Write(LogSource, NUMBER, TAG, "نوع شخص خریدار", entityWarning, WarningLog.NoPrompt, WarningLog.IsMain(TaxURL));
+                    if (!_goOn)
+                    {
+                        RecordFailedInvoiceLocal(NUMBER, TAG, entityWarning);
+                        throw new NullyExceptiony(entityWarning);
                     }
                 }
             }
@@ -491,7 +565,7 @@ namespace Prg_Moadian.FUNCTIONS
                     if (remaining < 0)
                     {
                         var retMsg = $"مقدار مرجوعی برای کالا بیشتر از مقدار فروش است (کالا: {item.KALA}).";
-                        if (OnValidationWarning == null || !OnValidationWarning($"{retMsg}\n\nآیا با این وجود ادامه می‌دهید؟"))
+                        if (OnValidationWarning == null || !AskUser($"{retMsg}\n\nآیا با این وجود ادامه می‌دهید؟"))
                         {
                             RecordFailedInvoiceLocal(NUMBER, TAG, retMsg);
                             throw new NullyExceptiony(retMsg);
@@ -540,7 +614,7 @@ namespace Prg_Moadian.FUNCTIONS
                     {
                         if (OnValidationWarning != null)
                         {
-                            if (!OnValidationWarning($"{zeroProblem}. آیا مایل به ادامه ارسال هستید؟"))
+                            if (!AskUser($"{zeroProblem}. آیا مایل به ادامه ارسال هستید؟"))
                             {
                                 string errMsg = "ارسال فاکتور به دلیل انصراف کاربر در هشدار قیمت صفر لغو شد.";
                                 RecordFailedInvoiceLocal(NUMBER, TAG, errMsg);
@@ -563,7 +637,7 @@ namespace Prg_Moadian.FUNCTIONS
                 if (!(_HEAD_EXTENDED.ins == 4) && (item.N_MOIN ?? 0) > (item.MABL_K ?? 0))
                 {
                     var disMsg = $"تخفیف کالا/خدمت '{item.KALA}' ({item.N_MOIN}) از مبلغ قبل از تخفیف ({item.MABL_K}) بیشتر است.";
-                    if (OnValidationWarning == null || !OnValidationWarning($"{disMsg}\n\nآیا با این وجود ادامه می‌دهید؟"))
+                    if (OnValidationWarning == null || !AskUser($"{disMsg}\n\nآیا با این وجود ادامه می‌دهید؟"))
                     {
                         RecordFailedInvoiceLocal(NUMBER, TAG, disMsg);
                         throw new NullyExceptiony(disMsg);
@@ -575,7 +649,7 @@ namespace Prg_Moadian.FUNCTIONS
                 if ((item.mabkbt ?? 0) > 0 && (item?.vra ?? 0) > 0 && (item.IMBAA ?? 0) <= 0) //نرخ درصد مالیات داره اما خود مبلغ مالیات نداره
                 {
                     var vatMsg2 = $"کالا/خدمت '{item.KALA}' نرخ مالیات {item.vra}٪ دارد ولی مبلغ مالیاتش صفر است.";
-                    if (OnValidationWarning == null || !OnValidationWarning($"{vatMsg2}\n\nآیا با این وجود ادامه می‌دهید؟"))
+                    if (OnValidationWarning == null || !AskUser($"{vatMsg2}\n\nآیا با این وجود ادامه می‌دهید؟"))
                     {
                         RecordFailedInvoiceLocal(NUMBER, TAG, vatMsg2);
                         throw new NullyExceptiony(vatMsg2);
@@ -605,7 +679,7 @@ namespace Prg_Moadian.FUNCTIONS
                 if (!L_DRV_TBL_US.Any())
                 {
                     var emptyMsg = $"صورت حساب برگشتی با شماره {NUMBER} پس از کسر اقلام مرجوعی کالای باقی‌مانده‌ای ندارد؛ معمولا برای برگشت کامل باید ابطالی ثبت شود.";
-                    if (OnValidationWarning == null || !OnValidationWarning($"{emptyMsg}\n\nآیا با این وجود ادامه می‌دهید؟"))
+                    if (OnValidationWarning == null || !AskUser($"{emptyMsg}\n\nآیا با این وجود ادامه می‌دهید؟"))
                     {
                         RecordFailedInvoiceLocal(NUMBER, TAG, emptyMsg);
                         throw new NullyExceptiony(emptyMsg);
@@ -668,8 +742,9 @@ namespace Prg_Moadian.FUNCTIONS
                     Inty = _HEAD_EXTENDED?.inty, //نوع صورت حساب // نوع اول , دوم , سوم
                     Inno = StarterInnoNumber, // سریال صورت حساب
                     Irtaxid = "", //شماره منحصر به فرد مالیاتی صورتحساب مرجع - برای اصلاح , ابطال , برگشت
-                    Inp = _HEAD_EXTENDED.inp, //الگوی صورتحساب // الگوی:1 فروشالگوی:2 فروش ارزی الگوی:3 صورتحساب طال، جواهر و پالتین
+                    Inp = _HEAD_EXTENDED.inp, //الگوی صورتحساب // الگوی:1 فروشالگوی:2 فروش ارزی الگوی:3 صورتحساب طلا، جواهر و پالتین
                     Ins = _HEAD_EXTENDED.ins, //موضوع صورتحساب //ابطالی , اصلاحی
+                    Insr = insrValue, //قاعده ارسال (ماده ۹)
                     Tins = L_Baseknow_US.First().ECODE,/*"10840014242"*/ //WAS "MCODE" BEFORE //شماره اقتصادی فروشنده //توی نرم افزار شماره ثبت هم در درباره تهیه کنندگان زده
                     Tob = (item.tob is null ? 2 : item.tob), //نوع شخص خریدار
                     Bid = CODEMELI_M/*item.MCODEM*/, //شناسه ملی/ شماره ملی/ شناسه مشارکت مدنی/ کد فراگیر اتباع غیر ایرانی خریدار
@@ -773,21 +848,58 @@ namespace Prg_Moadian.FUNCTIONS
                 }
             }
 
+            #region صورتحساب ارجاعی چیزی را عوض نکند که سامانه نمی‌پذیرد
+            // ص۱۵ بند ۱: «نوع و الگوی صورتحساب، اقلام اطلاعاتی مربوط به خریدار، شناسه
+            // کالا/خدمت و نرخ مالیات بر ارزش افزوده غیر قابل اصلاح بوده و برای اصلاح
+            // آن‌ها می‌بایست صورتحساب مرجع ابطال و صورتحساب جدید صادر گردد.»
+            //
+            // بدون این هشدار، کاربر هیچ نشانه‌ای نمی‌بیند: سامانه سند را می‌پذیرد،
+            // مقادیر تازه را دور می‌اندازد و «موفق» می‌گوید. آبادیس ۱۴۰۵/۰۷/۲۳ —
+            // ۱۴ صورتحساب با همین الگو، همه «موفق» و همه بی‌اثر.
+            //
+            // ابطالی (Ins=3) اینجا نمی‌آید: نوع و الگویش خودشان خارج از الگو هستند
+            // (ص۳۰ جدول ۱۰ بند ۳) و بدنه هم لازم ندارد.
+            var _firstRow = L_TAXDTL_US.First();
+            if ((_firstRow.Ins == 2 || _firstRow.Ins == 4) && !string.IsNullOrWhiteSpace(irtaxid_RefNum_cancel))
+            {
+                try
+                {
+                    // مقادیر مؤثر مرجع، نه ردیف خامش: اگر مرجع خودش اصلاحیِ بی‌اثر بوده، ردیفش
+                    // مقدار فرستاده‌شده را دارد نه آنچه سامانه نگه داشت (MoadianRules.ResolveEffectiveIdentity).
+                    var _refRow = MoadianRules.ResolveEffectiveIdentity(dbms, irtaxid_RefNum_cancel);
+
+                    if (_refRow is not null &&
+                        !MoadianRules.ValidateReferenceConsistency(
+                            Convert.ToInt32(_firstRow.Ins),
+                            _firstRow.Inty, _firstRow.Inp, _firstRow.Tinb, _firstRow.Bid, _firstRow.Bpc,
+                            _refRow.Inty, _refRow.Inp, _refRow.Tinb, _refRow.Bid, _refRow.Bpc,
+                            out var _refWarning))
+                    {
+                        // هشدار است نه بلاک: سامانه ثبات ندارد و قاعده ممکن است عوض شود. اگر کسی
+                        // نیست که بپرسیم (میزبان بی‌پنجره بدون Confirm)، فقط ثبت در لاگ و ادامه.
+                        bool _goOn = OnValidationWarning == null ||
+                                     AskUser($"{_refWarning}\n\nآیا با این وجود ادامه می‌دهید؟");
+                        if (OnValidationWarning == null)   // پرسیده‌ها را AskUser ثبت کرده است
+                            WarningLog.Write(LogSource, NUMBER, TAG, "ارجاعیِ ناسازگار با مرجع", _refWarning, WarningLog.NoPrompt, WarningLog.IsMain(TaxURL));
+                        if (!_goOn)
+                            throw new NullyExceptiony(_refWarning);
+                    }
+                }
+                catch (NullyExceptiony) { throw; }
+                catch (Exception _refEx)
+                {
+                    // نرسیدن به ردیف مرجع نباید جلوی ارسال را بگیرد — این فقط یک هشدار است.
+                    DoGetwriteAppenLog($"ValidateReferenceConsistency skipped: {_refEx.Message}");
+                }
+            }
+            #endregion
+
             TaxModel.InvoiceModel.Header header = new TaxModel.InvoiceModel.Header();
             header.Taxid = L_TAXDTL_US.First().Taxid; //شماره منحصر به فرد مالیاتی
             header.Indatim = (long)L_TAXDTL_US.First().Indatim_Sec; //تاریخ و زمان صدور صورتحساب (میلادی)
 
-            // قاعده ارسال (ماده ۹) — جدول ۸۶ ص۹۳. ملاک، فاصله صدور تا ارسالِ همین
-            // صورتحساب است، نه سن صورتحساب مرجع.
-            int? insrValue = MoadianRules.ResolveInsr(DtNowBase, serverNow);
-
-            // تاریخ و زمان ثبت صورتحساب (Indati2m).
-            // ص۲۸ ردیف ۷: فاصله «تاریخ ثبت صورتحساب» تا ارسال نباید از مهلت مجاز بیشتر
-            // باشد. اگر سند موضوع ماده ۹ باشد و Indati2m روی تاریخ صدورِ گذشته بماند،
-            // همین قاعده نقض می‌شود و پر کردن Insr به‌تنهایی سند را معتبر نمی‌کند.
-            header.Indati2m = (insrValue == 1)
-                ? TaxService.ConvertDateToLong(serverNow)
-                : (long)L_TAXDTL_US.First().Indati2m_Sec; //تاریخ و زمان ایجاد صورتحساب (میلادی)
+            // تاریخ و زمان ثبت صورتحساب (Indati2m) پیش‌تر با توجه به insrValue روی TAXDTL هم تنظیم شده است.
+            header.Indati2m = (long)L_TAXDTL_US.First().Indati2m_Sec; //تاریخ و زمان ایجاد صورتحساب (میلادی)
 
             header.Inty = Convert.ToInt32(L_TAXDTL_US.First().Inty); //(انواع صورتحساب الکترونیکی 1و2و3) نوع صورتحساب
             header.Inno = L_TAXDTL_US.First().Inno; //سریال صورتحساب  //NUMBER	 HEAD_LST
@@ -795,7 +907,7 @@ namespace Prg_Moadian.FUNCTIONS
             header.Irtaxid = irtaxid_RefNum_cancel; //شماره منحصر به فرد مالیاتی صورتحساب مرجع
             header.Inp = Convert.ToInt32(L_TAXDTL_US.First().Inp); //الگوی صورتحساب
             header.Ins = Convert.ToInt32(L_TAXDTL_US.First().Ins); //موضوع صورتحساب
-            header.Insr = insrValue;
+            header.Insr = L_TAXDTL_US.First().Insr;
             header.Tins = L_TAXDTL_US.First().Tins; //شماره اقتصادی فروشنده //ECODE SAZMAN ******************************************************************************************
             header.Tob = Convert.ToInt32(L_TAXDTL_US.First().Tob); //نوع شخص خریدار
             header.Bid = L_TAXDTL_US.First().Bid; //شماره/شناسه ملی/شناسه مشارکت مدنی/کد فراگیر خریدار //MCODEM	SAZMAN
@@ -904,10 +1016,19 @@ namespace Prg_Moadian.FUNCTIONS
             else
                 _apitypesent = 0;
 
+            // uid را خودمان می‌سازیم و پیش از ارسال روی ردیف‌ها می‌گذاریم، تا اگر پاسخ نرسید
+            // (UNKNOWN) هنوز کلیدی برای استعلام داشته باشیم — CL_ESTELAM.ResolveUnknownByUid.
+            // قبلاً uid را SDK می‌ساخت و با نرسیدن پاسخ گم می‌شد؛ ردیف UNKNOWN هیچ راهی برای
+            // تعیین تکلیف در برنامه نداشت (آبادیس، فاکتور ۱۰۶۴).
+            var sendUid = Guid.NewGuid().ToString();
+            for (int i = 0; i < L_TAXDTL_US.Count; i++)
+                L_TAXDTL_US[i].UID = sendUid;
+
+            CL_ScriptUpdateDB.EnsureTaxDtlInsrColumn(dbms);
             TaxModel.SendInvoicesModel sendInvoicesModel;
             try
             {
-                sendInvoicesModel = taxService.SendInvoices(header, bodies, payments);
+                sendInvoicesModel = taxService.SendInvoices(header, bodies, payments, sendUid);
             }
             catch (Exception sendEx) when (MoadianRules.IsOutcomeUnknown(sendEx))
             {
@@ -994,8 +1115,8 @@ namespace Prg_Moadian.FUNCTIONS
                     IDD_OF_TAXDTL = TheFunctions.GetNewIDD();
 
                     const string insertSql = @"INSERT INTO dbo.TAXDTL (
-Taxid, Indatim, Indati2m, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory, NUMBER, TAG, DATE_N)
-VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @NUMBER, @TAG, @DATE_N);";
+Taxid, Indatim, Indati2m, Indatim_Sec, Indati2m_Sec, Inty, Inno, Irtaxid, Inp, Ins, Insr, Tins, Tob, Bid, Tinb, Sbc, Bpc, Ft, Bpn, Scln, Scc, Crn, Billid, Tprdis, Tdis, Tadis, Tvam, Todam, Tbill, Setm, Cap, Insp, Tvop, Tax17, Cdcd, Tonw, Torv, Tocv, Sstid, Sstt, Mu, Am, Fee, Cfee, Cut, Exr, Prdis, Dis, Adis, Vra, Vam, Odt, Odr, Odam, Olt, Olr, Olam, Consfee, Spro, Bros, Tcpbs, Cop, Vop, Bsrn, Tsstam, Nw, Ssrv, Sscv, IDD, UID, RefrenceNumber, TheStatus, ApiTypeSent, SentTaxMemory, NUMBER, TAG, DATE_N)
+VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, @Irtaxid, @Inp, @Ins, @Insr, @Tins, @Tob, @Bid, @Tinb, @Sbc, @Bpc, @Ft, @Bpn, @Scln, @Scc, @Crn, @Billid, @Tprdis, @Tdis, @Tadis, @Tvam, @Todam, @Tbill, @Setm, @Cap, @Insp, @Tvop, @Tax17, @Cdcd, @Tonw, @Torv, @Tocv, @Sstid, @Sstt, @Mu, @Am, @Fee, @Cfee, @Cut, @Exr, @Prdis, @Dis, @Adis, @Vra, @Vam, @Odt, @Odr, @Odam, @Olt, @Olr, @Olam, @Consfee, @Spro, @Bros, @Tcpbs, @Cop, @Vop, @Bsrn, @Tsstam, @Nw, @Ssrv, @Sscv, @IDD, @UID, @RefrenceNumber, @TheStatus, @ApiTypeSent, @SentTaxMemory, @NUMBER, @TAG, @DATE_N);";
 
                     var p = new
                     {
@@ -1009,6 +1130,7 @@ VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, 
                         Irtaxid = SafeString(irtaxid_RefNum_cancel, 22), //src_item.Irtaxid
                         src_item.Inp,
                         src_item.Ins,
+                        src_item.Insr,
                         Tins = SafeString(src_item.Tins, 14),
                         src_item.Tob,
                         Bid = SafeString(src_item.Bid, 12),
