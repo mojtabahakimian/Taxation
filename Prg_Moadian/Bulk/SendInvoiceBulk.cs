@@ -810,12 +810,12 @@ namespace Prg_Moadian.Bulk
                 // بی‌صدا به تاریخ اصلی فاکتور نداریم: کاربر فکر می‌کرد تاریخ سفارشی رفته.
                 if (!MoadianRules.TryParseShamsiDate(customDateText, out var customYmd, out var customErr))
                     throw new NullyExceptiony(customErr);
-                issueDate = _fn.GetGregorianDateTime(customYmd);
+                issueDate = MoadianRules.ClampSameDayFutureToNow(_fn.GetGregorianDateTime(customYmd), serverNow);
             }
             else
             {
                 // استفاده از تاریخ واقعی خود فاکتور از دیتابیس
-                issueDate = _fn.GetGregorianDateTime(lines.First().DATE_N.ToString());
+                issueDate = MoadianRules.ClampSameDayFutureToNow(_fn.GetGregorianDateTime(lines.First().DATE_N.ToString()), serverNow);
             }
 
 

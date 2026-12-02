@@ -867,6 +867,14 @@ namespace Prg_Moadian.FUNCTIONS
 
         #endregion
 
+        /// <summary>
+        /// تاریخ صدور فاکتور از DATE_N یا تاریخ سفارشی روی ظهر (۱۲:۰۰) ساخته می‌شود؛ اگر تاریخِ همان روز
+        /// پیش از ظهر به سامانه فرستاده شود، ساعتِ ۱۲ از ساعتِ سرور جلو می‌افتد و خطای 0200201 می‌گیرد.
+        /// فقط برای همان روز و ساعتِ آینده به ساعتِ جاریِ سرور محدود می‌شود (تاریخِ فردا دست‌نخورده می‌ماند).
+        /// </summary>
+        public static DateTime ClampSameDayFutureToNow(DateTime issueDate, DateTime serverNow)
+            => issueDate.Date == serverNow.Date && issueDate > serverNow ? serverNow : issueDate;
+
         internal static bool IsAllDigits(string s)
         {
             if (string.IsNullOrEmpty(s)) return false;

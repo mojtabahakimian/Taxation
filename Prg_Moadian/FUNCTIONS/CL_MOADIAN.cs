@@ -408,7 +408,7 @@ namespace Prg_Moadian.FUNCTIONS
             {
                 case 4: //از نوع برگشتی
                     var rDate = dbms.DoGetDataSQL<string>($"SELECT DATE_N FROM dbo.HEAD_LST_FBK WHERE NUMBER1 = {NUMBER}").FirstOrDefault();
-                    DtNowBase = TheFunctions.GetGregorianDateTime(rDate);
+                    DtNowBase = MoadianRules.ClampSameDayFutureToNow(TheFunctions.GetGregorianDateTime(rDate), serverNow);
 
                     src_taxid = taxService.RequestTaxId(MemoryID, DtNowBase);
                     src_Indatim = TaxService.ConvertDateToLong(DtNowBase);
@@ -423,7 +423,7 @@ namespace Prg_Moadian.FUNCTIONS
                     break;
 
                 default:
-                    DtNowBase = TheFunctions.GetGregorianDateTime(L_DRV_TBL_US.First().DATE_N.ToString());
+                    DtNowBase = MoadianRules.ClampSameDayFutureToNow(TheFunctions.GetGregorianDateTime(L_DRV_TBL_US.First().DATE_N.ToString()), serverNow);
 
                     src_taxid = taxService.RequestTaxId(MemoryID, DtNowBase);
                     src_Indatim = TaxService.ConvertDateToLong(DtNowBase);

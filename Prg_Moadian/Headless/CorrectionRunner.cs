@@ -152,11 +152,17 @@ namespace Prg_Moadian.Headless
             c.Warnings.AddRange(ReferenceChainWarnings(connectionString, typedRef, isEbtali));
 
             // ص۲۵ ردیف ۳: تاریخ صورتحساب ارجاعی نباید از مرجع زودتر باشد
-            if (customIssueDate is { } cd && draft.ReferenceIndatim > 0 && TaxService.ConvertDateToLong(cd) < draft.ReferenceIndatim)
+            if (customIssueDate is { } cd)
             {
-                var refDate = DateTimeOffset.FromUnixTimeMilliseconds(draft.ReferenceIndatim).ToOffset(new TimeSpan(3, 30, 0));
-                c.Warnings.Add("تاریخ سفارشی از تاریخ صدور صورتحساب مرجع (" + refDate.ToString("yyyy/MM/dd HH:mm", CultureInfo.InvariantCulture) +
-                               ") کوچکتر است؛ طبق ص۲۵ دستورالعمل، تاریخ صورتحساب ارجاعی نباید از مرجع زودتر باشد.");
+                var iranTZ = IranZone();
+                var now = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow + TimeSync.TimeOffset, iranTZ);
+                var clamped = MoadianRules.ClampSameDayFutureToNow(cd, now);
+                if (draft.ReferenceIndatim > 0 && TaxService.ConvertDateToLong(clamped) < draft.ReferenceIndatim)
+                {
+                    var refDate = DateTimeOffset.FromUnixTimeMilliseconds(draft.ReferenceIndatim).ToOffset(new TimeSpan(3, 30, 0));
+                    c.Warnings.Add("تاریخ سفارشی از تاریخ صدور صورتحساب مرجع (" + refDate.ToString("yyyy/MM/dd HH:mm", CultureInfo.InvariantCulture) +
+                                   ") کوچکتر است؛ طبق ص۲۵ دستورالعمل، تاریخ صورتحساب ارجاعی نباید از مرجع زودتر باشد.");
+                }
             }
 
             Recalculate(rows);
@@ -236,8 +242,12 @@ namespace Prg_Moadian.Headless
                     var iranTZ = IranZone();
                     var nowUtcOffset = DateTimeOffset.UtcNow.Add(TimeSync.TimeOffset);
                     var now = TimeZoneInfo.ConvertTimeFromUtc(nowUtcOffset.UtcDateTime, iranTZ);
-                    DateTime issueDateForTaxId = customIssueDate ?? now;
-                    long indatim = customIssueDate is { } cd ? TaxService.ConvertDateToLong(cd) : nowUtcOffset.ToUnixTimeMilliseconds();
+                    DateTime issueDateForTaxId = customIssueDate is { } cd
+                        ? MoadianRules.ClampSameDayFutureToNow(cd, now)
+                        : now;
+                    long indatim = customIssueDate is not null
+                        ? TaxService.ConvertDateToLong(issueDateForTaxId)
+                        : nowUtcOffset.ToUnixTimeMilliseconds();
                     int? insrValue = MoadianRules.ResolveInsr(issueDateForTaxId, now, allowArticle9);
                     long indatim2 = (insrValue == 1) ? nowUtcOffset.ToUnixTimeMilliseconds() : indatim;
 
