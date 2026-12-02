@@ -62,6 +62,7 @@ namespace Prg_Moadian.Headless
             using (HeadlessGate.Enter(connectionString))
             {
                 string? savedAppUser = WarningLog.AppUser;
+                TaxService? taxService = null;
                 try
                 {
                     WarningLog.AppUser = user;
@@ -69,7 +70,6 @@ namespace Prg_Moadian.Headless
                 var Functions = new CL_FUNTIONS();
                 string windowsUser = user;
                 bool isMainApi = mainSystem;
-                TaxService taxService;
                 try
                 {
                     CL_ScriptUpdateDB.EnsureTaxDtlInsrColumn(dbms);
@@ -78,7 +78,9 @@ namespace Prg_Moadian.Headless
                     var privateKey = sazmanInfo.PRIVIATEKEY.Replace("-----BEGIN PRIVATE KEY-----\r\n", "").Replace("\r\n-----END PRIVATE KEY-----\r\n", "").Trim();
                     var memoryId = isMainApi ? sazmanInfo.MEMORYID.Trim() : sazmanInfo.MEMORYIDsand.Trim();
                     var taxUrl = taxUrlOverride ?? (isMainApi ? SingleSendRunner.MainUrl : SingleSendRunner.SandboxUrl);
-                    taxService = new TaxService(memoryId, privateKey, taxUrl);
+                    bool useV2 = MoadianV2Transport.ReadUseV2(dbms);
+                    string? cert = useV2 ? MoadianV2Transport.ReadCertificate(dbms) : null;
+                    taxService = new TaxService(memoryId, privateKey, taxUrl, useV2, cert);
                     taxService.RequestToken();
                 }
                 catch (Exception ex)
@@ -179,6 +181,7 @@ namespace Prg_Moadian.Headless
                 }
                 finally
                 {
+                    taxService?.Dispose();
                     WarningLog.AppUser = savedAppUser;
                 }
             }

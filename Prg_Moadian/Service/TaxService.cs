@@ -11,12 +11,31 @@ using static Prg_Moadian.Generaly.CL_Generaly;
 
 namespace Prg_Moadian.Service
 {
-    public class TaxService
+    public class TaxService : IDisposable
     {
         private static readonly object _initLock = new object();
+        private readonly string _memoryId;
+        private readonly MoadianV2Transport? _v2;
+
+        public bool IsV2 => _v2 != null;
+
+        public void Dispose() => _v2?.Dispose();
 
         public TaxService(string MemoryId, string PrivateKey, string TaxUrl)
+            : this(MemoryId, PrivateKey, TaxUrl, useV2: false, certificate: null, httpClient: null)
         {
+        }
+
+        public TaxService(string MemoryId, string PrivateKey, string TaxUrl, bool useV2, string? certificate = null, HttpClient? httpClient = null)
+        {
+            _memoryId = MemoryId;
+            if (useV2)
+            {
+                _v2 = new MoadianV2Transport(MemoryId, PrivateKey, certificate, TaxUrl, httpClient);
+                _v2.GetServerInformation();
+                return;
+            }
+
             lock (_initLock)
             {
                 try
@@ -55,6 +74,15 @@ namespace Prg_Moadian.Service
 
         public TaxModel.RequestTokenModel RequestToken()
         {
+            if (_v2 != null)
+            {
+                return new TaxModel.RequestTokenModel
+                {
+                    Token = "v2-jws",
+                    ExpireIn = 3_600_000
+                };
+            }
+
             try
             {
                 TokenModel tokenModel = TaxApiService.Instance.TaxApis.RequestToken();
@@ -99,7 +127,9 @@ namespace Prg_Moadian.Service
             // گذاشت («Taxid قبلاً از Inno ثابت ساخته می‌شد … سامانه همان Taxid را رد می‌کرد»).
             // تلاش برای ساختن سریال از روی Inno قبلاً چند بار امتحان و برگردانده شده است.
             long serial = Random.Shared.Next(1, 1_000_000_000);
-            return TaxApiService.Instance.TaxIdGenerator.GenerateTaxId(memoryId, serial, date);
+            return _v2 != null
+                ? MoadianV2Transport.GenerateTaxId(memoryId, serial, date)
+                : TaxApiService.Instance.TaxIdGenerator.GenerateTaxId(memoryId, serial, date);
         }
 
         public static long ConvertDateToLong(DateTime dateTime)
@@ -227,10 +257,15 @@ namespace Prg_Moadian.Service
             });
 
             TaxModel.SendInvoicesModel sendInvoicesModel = new TaxModel.SendInvoicesModel();
-            HttpResponse<AsyncResponseModel> httpResponse = string.IsNullOrWhiteSpace(uid)
-                ? TaxApiService.Instance.TaxApis.SendInvoices(list, null)
-                : TaxApiService.Instance.TaxApis.SendTspInvoices(
-                    list.Select(dto => new InvoiceDtoWrapper { Invoice = dto, Uid = uid }).ToList(), null);
+            HttpResponse<AsyncResponseModel> httpResponse = _v2 != null
+                ? _v2.SendInvoiceBatch(new[]
+                {
+                    (list[0], string.IsNullOrWhiteSpace(uid) ? Guid.NewGuid().ToString() : uid)
+                })
+                : string.IsNullOrWhiteSpace(uid)
+                    ? TaxApiService.Instance.TaxApis.SendInvoices(list, null)
+                    : TaxApiService.Instance.TaxApis.SendTspInvoices(
+                        list.Select(dto => new InvoiceDtoWrapper { Invoice = dto, Uid = uid }).ToList(), null);
             const string serverSideErrorMessage = "خطا در ارتباط با سامانه مودیان رخ داد و مشکل از سمت سرورهای سامانه است. لطفاً بعداً دوباره تلاش کنید.";
             HashSet<PacketResponse>? packetResponses = httpResponse.Body?.Result;
             if (packetResponses == null || !packetResponses.Any())
@@ -267,18 +302,41 @@ namespace Prg_Moadian.Service
 
         }
 
+        public HttpResponse<AsyncResponseModel> SendBatchInvoices(List<InvoiceDtoWrapper> wrapped)
+        {
+            if (_v2 != null)
+            {
+                return _v2.SendInvoiceBatch(
+                    wrapped.Select(w => (w.Invoice, string.IsNullOrWhiteSpace(w.Uid) ? Guid.NewGuid().ToString() : w.Uid)).ToList());
+            }
+            return TaxApiService.Instance.TaxApis.SendTspInvoices(wrapped, null);
+        }
+
+        public List<InquiryResultModel> InquiryByUid(string uid)
+        {
+            if (_v2 != null)
+                return _v2.InquiryByUids(new[] { uid });
+            return TaxApiService.Instance.TaxApis.InquiryByUidAndFiscalId(new List<UidAndFiscalId> { new UidAndFiscalId(uid, _memoryId) });
+        }
+
         public TaxModel.InquiryByReferenceIdModel.Root InquiryByReferenceId(string referenceCode)
         {
             List<string> list = new List<string>();
             list.Add(referenceCode);
-            List<InquiryResultModel> list2 = TaxApiService.Instance.TaxApis.InquiryByReferenceId(list);
+            List<InquiryResultModel> list2 = _v2 != null
+                ? _v2.InquiryByReferenceIds(list)
+                : TaxApiService.Instance.TaxApis.InquiryByReferenceId(list);
             TaxModel.InquiryByReferenceIdModel inquiryByReferenceIdModel = new TaxModel.InquiryByReferenceIdModel();
             if (list2 == null || !list2.Any())
             {
                 return null;
             }
-            string value = list2.Select((InquiryResultModel x) => x.Data).FirstOrDefault()!.ToString();
-            TaxModel.InquiryByReferenceIdModel.Root root = JsonConvert.DeserializeObject<TaxModel.InquiryByReferenceIdModel.Root>(value);
+            string? value = list2.Select((InquiryResultModel x) => x.Data).FirstOrDefault()?.ToString();
+            var root = string.IsNullOrWhiteSpace(value)
+                ? new TaxModel.InquiryByReferenceIdModel.Root()
+                : JsonConvert.DeserializeObject<TaxModel.InquiryByReferenceIdModel.Root>(value) ?? new TaxModel.InquiryByReferenceIdModel.Root();
+            root.error ??= new List<TaxModel.InquiryByReferenceIdModel.Error>();
+            root.warning ??= new List<TaxModel.InquiryByReferenceIdModel.Warning>();
             root.status = list2[0].Status;
             return root;
         }

@@ -86,7 +86,9 @@ namespace Prg_Moadian.FUNCTIONS
                 throw new NullyExceptiony("PrivateKeyTax is NULL");
             }
 
-            taxService = new TaxService(MemoryTax, PrivateKeyTax, TaxURL);
+            bool useV2 = MoadianV2Transport.ReadUseV2(dbms);
+            taxService?.Dispose();
+            taxService = new TaxService(MemoryTax, PrivateKeyTax, TaxURL, useV2, _newsaz.Dcertificate);
             try
             {
                 var token = taxService.RequestToken();
@@ -203,8 +205,10 @@ WHERE t.RefrenceNumber = @RefrenceNumber AND t.Taxid IS NOT NULL";
             if (string.IsNullOrWhiteSpace(taxid) || string.IsNullOrWhiteSpace(uid)) return null;
             taxid = taxid.Trim(); uid = uid.Trim();
 
-            var results = TaxApiService.Instance.TaxApis.InquiryByUidAndFiscalId(
-                new List<UidAndFiscalId> { new UidAndFiscalId(uid, MemoryTax) });
+            var results = taxService != null
+                ? taxService.InquiryByUid(uid)
+                : TaxApiService.Instance.TaxApis.InquiryByUidAndFiscalId(
+                    new List<UidAndFiscalId> { new UidAndFiscalId(uid, MemoryTax) });
 
             // پاسخ را با uid جفت کن، نه با ترتیب (بخش ۴ CLAUDE.md، باگ جفت‌شدن گروهی).
             var r = results?.FirstOrDefault(x => x != null &&
@@ -312,6 +316,29 @@ WHERE {(byUid ? "t.Taxid = @Taxid AND t.UID = @Uid" : "t.RefrenceNumber = @Refer
 
         public string? GETESTELAM_REFCODE_MANUALLY(string _the_refrence_code_)
         {
+            if (taxService?.IsV2 == true || MoadianV2Transport.ReadUseV2(dbms))
+            {
+                TaxService? tempSvc = null;
+                try
+                {
+                    var svc = taxService?.IsV2 == true
+                        ? taxService
+                        : (tempSvc = new TaxService(MemoryTax, PrivateKeyTax, TaxURL, useV2: true, MoadianV2Transport.ReadCertificate(dbms)));
+                    var v2Root = svc.InquiryByReferenceId(_the_refrence_code_);
+                    if (string.Equals(v2Root?.status, "SUCCESS", StringComparison.OrdinalIgnoreCase))
+                        return "SUCCESS";
+
+                    var errs = (v2Root?.error ?? new List<TaxModel.InquiryByReferenceIdModel.Error>())
+                        .Select(item => item.code + " | " + item.message)
+                        .ToList();
+                    return errs.Count > 0 ? string.Join(",", errs) : null;
+                }
+                finally
+                {
+                    tempSvc?.Dispose();
+                }
+            }
+
             TaxApiService.Instance.Init(MemoryTax, new SignatoryConfig(PrivateKeyTax, null), new NormalProperties(ClientType.SELF_TSP), TaxURL);
             ServerInformationModel serverInformationModel = TaxApiService.Instance.TaxApis.GetServerInformation();
             TokenModel tokenModel = TaxApiService.Instance.TaxApis.RequestToken();

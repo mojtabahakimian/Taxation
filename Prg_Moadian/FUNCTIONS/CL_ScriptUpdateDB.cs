@@ -699,6 +699,7 @@ namespace Prg_Moadian.FUNCTIONS
 
             //ادامه شماره فاکتور از سال قبل
             try { dbms.DoExecuteSQL(@"ALTER TABLE [dbo].[SAZMAN] ADD [MOADINA_SCNUM] [decimal] (18,0) NOT NULL CONSTRAINT [DF_SAZMAN_MOADINA_SCNUM] DEFAULT (1)"); } catch { }
+            try { dbms.DoExecuteSQL(@"IF COL_LENGTH('dbo.SAZMAN', 'MOADIAN_USE_V2') IS NULL ALTER TABLE [dbo].[SAZMAN] ADD [MOADIAN_USE_V2] [bit] NOT NULL CONSTRAINT [DF_SAZMAN_MOADIAN_USE_V2] DEFAULT (0)"); } catch { }
 
             try { dbms.DoExecuteSQL(@"ALTER TABLE dbo.TAXDTL ADD REMARKS NVARCHAR(4000) NULL"); } catch { }
             try { dbms.DoExecuteSQL(@"ALTER TABLE dbo.TAXDTL ADD Insr int NULL"); } catch { }

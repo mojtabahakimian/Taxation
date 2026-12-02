@@ -235,7 +235,8 @@ namespace Prg_Moadian.Headless
                     var privateKey = saz.PRIVIATEKEY?.Replace("-----BEGIN PRIVATE KEY-----\r\n", "").Replace("\r\n-----END PRIVATE KEY-----\r\n", "").Trim();
                     memoryId = mainSystem ? saz.MEMORYID?.Trim() : saz.MEMORYIDsand?.Trim();
 
-                    var taxService = new TaxService(memoryId!, privateKey!, TaxURL);
+                    bool useV2 = MoadianV2Transport.ReadUseV2(dbms);
+                    using var taxService = new TaxService(memoryId!, privateKey!, TaxURL, useV2, saz.Dcertificate);
                     var _ = taxService.RequestToken();
 
                     // تاریخ و TaxId جدید — یک snapshot مشترک تا taxidNew و indatim دقیقاً یک لحظه باشند

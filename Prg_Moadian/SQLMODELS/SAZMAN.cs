@@ -219,6 +219,7 @@
         public string MEMORYID { get; set; }
         public string MEMORYIDsand { get; set; }
         public string Dcertificate { get; set; }
+        public bool? MOADIAN_USE_V2 { get; set; }
         /// <summary>
         /// Inno شماره شروع فاکتور از سال قبل
         /// </summary>

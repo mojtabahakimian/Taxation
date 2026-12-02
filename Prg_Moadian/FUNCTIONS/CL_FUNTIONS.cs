@@ -458,7 +458,7 @@ namespace Prg_Moadian.FUNCTIONS
 
             return NEWIDD;
         }
-        public void TrackingCodeInquiry(string _the_refrence_code_, string memory, string privateKey, string taxUrl, long _number, int _tag, int _idd)
+        public void TrackingCodeInquiry(string _the_refrence_code_, string memory, string privateKey, string taxUrl, long _number, int _tag, int _idd, TaxService? activeTaxService = null)
         {
             CL_CCNNMANAGER? dbms = new CL_CCNNMANAGER();
 
@@ -469,47 +469,64 @@ namespace Prg_Moadian.FUNCTIONS
 
             #region MyRegion
             TaxModel.InquiryByReferenceIdModel.Root? root = null;
-            try
+            if (activeTaxService != null)
             {
-                List<string>? list = new List<string>();
-                list.Add(_the_refrence_code_);
-                List<InquiryResultModel>? list2 = TaxApiService.Instance.TaxApis.InquiryByReferenceId(list);
-                TaxModel.InquiryByReferenceIdModel? inquiryByReferenceIdModel = new TaxModel.InquiryByReferenceIdModel();
-                string? value = list2?.Select((InquiryResultModel x) => x.Data).FirstOrDefault()!.ToString(); // May Error
-                root = JsonConvert.DeserializeObject<TaxModel.InquiryByReferenceIdModel.Root>(value);
-                root.status = list2[0].Status;
+                root = activeTaxService.InquiryByReferenceId(_the_refrence_code_);
             }
-            catch (Exception)
+            else if (MoadianV2Transport.ReadUseV2(dbms))
             {
-                TaxService? taxService = new TaxService(memory, privateKey, taxUrl);
+                using var v2Svc = new TaxService(memory, privateKey, taxUrl, useV2: true, MoadianV2Transport.ReadCertificate(dbms));
+                root = v2Svc.InquiryByReferenceId(_the_refrence_code_);
+            }
+            else
+            {
+                try
+                {
+                    List<string>? list = new List<string>();
+                    list.Add(_the_refrence_code_);
+                    List<InquiryResultModel>? list2 = TaxApiService.Instance.TaxApis.InquiryByReferenceId(list);
+                    TaxModel.InquiryByReferenceIdModel? inquiryByReferenceIdModel = new TaxModel.InquiryByReferenceIdModel();
+                    string? value = list2?.Select((InquiryResultModel x) => x.Data).FirstOrDefault()!.ToString(); // May Error
+                    root = JsonConvert.DeserializeObject<TaxModel.InquiryByReferenceIdModel.Root>(value);
+                    root.status = list2[0].Status;
+                }
+                catch (Exception)
+                {
+                    using TaxService taxService = new TaxService(memory, privateKey, taxUrl);
 
-                taxService.RequestToken();
-                root = new TaxModel.InquiryByReferenceIdModel.Root();
-                root = taxService.InquiryByReferenceId(_the_refrence_code_);
+                    taxService.RequestToken();
+                    root = new TaxModel.InquiryByReferenceIdModel.Root();
+                    root = taxService.InquiryByReferenceId(_the_refrence_code_);
+                }
             }
             #endregion
+            if (root == null) return;
+
             var now = DateTime.Now;
             //Random ts = new Random(); ts.Next(0, 500);
             string? pathfile = @$"C:\CORRECT\ERLOGS_INQUIRY\TaxLog{now:yyyyMMdd_HHmmss}_{_idd}-{_number}-{_tag}.txt";
             if (!Directory.Exists("C:\\CORRECT\\ERLOGS_INQUIRY"))
                 Directory.CreateDirectory("C:\\CORRECT\\ERLOGS_INQUIRY");
 
-            foreach (var item in root.error)
+            var errors = root.error ?? new List<TaxModel.InquiryByReferenceIdModel.Error>();
+            var warnings = root.warning ?? new List<TaxModel.InquiryByReferenceIdModel.Warning>();
+
+            foreach (var item in errors)
             {
                 File.AppendAllText(pathfile, Environment.NewLine + "خطا: " + item.message);
             }
             File.AppendAllText(pathfile, "\n______________________________________________");
-            foreach (var item in root.warning)
+            foreach (var item in warnings)
             {
                 File.AppendAllText(pathfile, Environment.NewLine + "هشدار: " + item.message);
             }
 
             List<string>? _warn_lst = new List<string>();
-            foreach (var item in root.warning)
+            foreach (var item in warnings)
                 _warn_lst.Add(item.code + " | " + item.message);
 
             List<string>? _er_lst = new List<string>();
-            foreach (var item in root.error)
+            foreach (var item in errors)
                 _er_lst.Add(item.code + " | " + item.message);
 
             //string? ERVALS = (_er_lst != null && _er_lst.Count > 0) ? $"{string.Join(",", _er_lst)}" : "NULL";

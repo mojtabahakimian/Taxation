@@ -31,13 +31,14 @@ namespace Prg_Moadian.Bulk
     /// <param name="Kind">نوع کوتاه هشدار، برای گروه‌بندی در فهرست (مثلاً «مالیات صفر»).</param>
     public sealed record BulkWarning(long Number, string Kind, string Message);
 
-    public sealed class SendInvoiceBulk
+    public sealed class SendInvoiceBulk : IDisposable
     {
         private const int MaxPerRequest = 99;
 
         private readonly CL_CCNNMANAGER _db;
         private readonly SAZMAN _sazman;
         private readonly TaxService _taxService;
+        private readonly bool _ownsTaxService;
         private readonly string _memoryId;
         private readonly bool _isSandbox;
         private readonly CL_FUNTIONS _fn = new CL_FUNTIONS();
@@ -108,6 +109,7 @@ namespace Prg_Moadian.Bulk
             _db = db;
             _sazman = sazman;
             _taxService = taxService;
+            _ownsTaxService = false;
         }
 
         public SendInvoiceBulk(CL_CCNNMANAGER db, string taxUrl)
@@ -127,11 +129,19 @@ namespace Prg_Moadian.Bulk
                 taxUrl = "https://sandboxrc.tax.gov.ir/req/api/";
             }
 
-            _taxService = new TaxService(_memoryId, privateKey, taxUrl);
+            bool useV2 = MoadianV2Transport.ReadUseV2(_db);
+            _taxService = new TaxService(_memoryId, privateKey, taxUrl, useV2, _sazman.Dcertificate);
+            _ownsTaxService = true;
 
 
             RequestTokenModel? model = _taxService.RequestToken();
 
+        }
+
+        public void Dispose()
+        {
+            if (_ownsTaxService)
+                _taxService?.Dispose();
         }
 
         /// <summary>
@@ -298,7 +308,7 @@ namespace Prg_Moadian.Bulk
                     try
                     {
                         // ❷ فراخوانی وب‌سرویس
-                        var response = await Task.Run(() => TaxApiService.Instance.TaxApis.SendTspInvoices(wrapped, null)).ConfigureAwait(false);
+                        var response = await Task.Run(() => _taxService.SendBatchInvoices(wrapped)).ConfigureAwait(false);
 
                         // بررسی قطعی بودن پاسخ سرور
                         if (response == null || response.Body == null)

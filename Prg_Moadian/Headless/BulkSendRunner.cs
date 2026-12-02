@@ -96,30 +96,37 @@ namespace Prg_Moadian.Headless
                 WarningLog.AppUser = request.AppUser;
                 CL_ScriptUpdateDB.Go();
 
-                SendInvoiceBulk bulk;
+                SendInvoiceBulk? bulk = null;
                 try
                 {
-                    bulk = new SendInvoiceBulk(db, CL_MOADIAN.TaxURL)
+                    try
                     {
-                        CALLER_NAME = request.Caller,
-                        OnValidationWarning = request.Confirm ?? (_ => false),
-                        OnValidationWarningsBatch = request.ReviewWarnings,
-                        LogSource = WarningLog.SourceSafirBulk
-                    };
-                }
-                catch (Exception ex)
-                {
-                    // سازنده توکن می‌گیرد: کلید، حافظه‌ی مالیاتی یا شبکه
-                    result.Error = new CustomExceptErMsg().ExpecMsgEr(ex) ?? "خطا در انجام عملیات، ارتباط با سامانه مقدور نیست.";
+                        bulk = new SendInvoiceBulk(db, CL_MOADIAN.TaxURL)
+                        {
+                            CALLER_NAME = request.Caller,
+                            OnValidationWarning = request.Confirm ?? (_ => false),
+                            OnValidationWarningsBatch = request.ReviewWarnings,
+                            LogSource = WarningLog.SourceSafirBulk
+                        };
+                    }
+                    catch (Exception ex)
+                    {
+                        // سازنده توکن می‌گیرد: کلید، حافظه‌ی مالیاتی یا شبکه
+                        result.Error = new CustomExceptErMsg().ExpecMsgEr(ex) ?? "خطا در انجام عملیات، ارتباط با سامانه مقدور نیست.";
+                        return result;
+                    }
+
+                    var r = await bulk.SendAsync(request.Numbers, request.Tag, request.Inty, request.Setm, request.Progress,
+                                                 request.UseCustomDate, request.CustomDate ?? "", request.SendOptionalItemName, request.AllowArticle9)
+                                      .ConfigureAwait(false);
+                    result.Success = r.Success;
+                    foreach (var kv in r.Failures) result.Failures[kv.Key] = kv.Value;
                     return result;
                 }
-
-                var r = await bulk.SendAsync(request.Numbers, request.Tag, request.Inty, request.Setm, request.Progress,
-                                             request.UseCustomDate, request.CustomDate ?? "", request.SendOptionalItemName, request.AllowArticle9)
-                                  .ConfigureAwait(false);
-                result.Success = r.Success;
-                foreach (var kv in r.Failures) result.Failures[kv.Key] = kv.Value;
-                return result;
+                finally
+                {
+                    bulk?.Dispose();
+                }
             }
             catch (Exception ex)
             {

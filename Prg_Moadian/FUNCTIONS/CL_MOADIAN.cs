@@ -157,6 +157,8 @@ namespace Prg_Moadian.FUNCTIONS
             TaxService? taxService = default;
             string? privateKey = null;
 
+            try
+            {
             if (true) //easey way for debug to avoid api request temporary
             {
                 PrivateKey_Path_US = _newsaz.PRIVIATEKEY.Replace("-----BEGIN PRIVATE KEY-----\r\n", "").Replace("\r\n-----END PRIVATE KEY-----\r\n", "").Trim();
@@ -222,12 +224,13 @@ namespace Prg_Moadian.FUNCTIONS
                 #endregion
 
                 //Let's Go
+                bool useV2 = MoadianV2Transport.ReadUseV2(dbms);
                 try
                 {
-                    taxService = new TaxService(MemoryID, privateKey, TaxURL);
+                    taxService = new TaxService(MemoryID, privateKey, TaxURL, useV2, _newsaz.Dcertificate);
                     //CL_Generaly.DoGetwriteAppenLog("TaxService Passed");
                 }
-                catch (Exception)
+                catch (Exception) when (!useV2)
                 {
                     CL_ERRLST.ERROR_MAIN_LST.FirstOrDefault(e => e.ER_ID == 1).ER_HAPPENED = true;
                     //CL_Generaly.DoGetwriteAppenLog("ER_ID == 1");
@@ -1102,7 +1105,7 @@ namespace Prg_Moadian.FUNCTIONS
             {
                 Thread.Sleep(10_000);
                 //پیگیری
-                TheFunctions.TrackingCodeInquiry(sendInvoicesModel.ReferenceNumber, MemoryID, privateKey, TaxURL, NUMBER, TAG, IDD_OF_TAXDTL);
+                TheFunctions.TrackingCodeInquiry(sendInvoicesModel.ReferenceNumber, MemoryID, privateKey, TaxURL, NUMBER, TAG, IDD_OF_TAXDTL, taxService);
             }
             catch (Exception) { /*OnErrorResumeNext*/ }
 
@@ -1226,6 +1229,11 @@ VALUES (@Taxid, @Indatim, @Indati2m, @Indatim_Sec, @Indati2m_Sec, @Inty, @Inno, 
                         DbError = dbEx.Message
                     });
                 }
+            }
+            }
+            finally
+            {
+                taxService?.Dispose();
             }
         }
 
