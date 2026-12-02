@@ -149,112 +149,7 @@ namespace Prg_Moadian.Service
         /// </param>
         public TaxModel.SendInvoicesModel SendInvoices(TaxModel.InvoiceModel.Header header, List<TaxModel.InvoiceModel.Body> body, List<TaxModel.InvoiceModel.Payment> payment, string? uid = null)
         {
-            List<InvoiceDto> list = new List<InvoiceDto>();
-            List<InvoiceBodyDto> list2 = new List<InvoiceBodyDto>();
-            List<PaymentDto> list3 = new List<PaymentDto>();
-            List<InvoiceExtension> list4 = new List<InvoiceExtension>();
-            InvoiceHeaderDto header2 = new InvoiceHeaderDto
-            {
-                Bbc = ((header.Bbc == string.Empty) ? null : header.Bbc),
-                Bid = ((header.Bid == string.Empty) ? null : header.Bid),
-                Billid = ((header.Billid == string.Empty) ? null : header.Billid),
-                Bpc = ((header.Bpc == string.Empty) ? null : header.Bpc),
-                Bpn = ((header.Bpn == string.Empty) ? null : header.Bpn),
-                Cap = header.Cap,
-                Cdcd = ((header.Cdcd == 0) ? null : new int?(header.Cdcd)),
-                Cdcn = ((header.Cdcn == string.Empty) ? null : header.Cdcn),
-                Crn = ((header.Crn == string.Empty) ? null : header.Crn),
-                Ft = ((header.Ft == 0) ? null : new int?(header.Ft)),
-                Indati2m = header.Indati2m,
-                Indatim = header.Indatim,
-                Inno = ((header.Inno == string.Empty) ? null : header.Inno),
-                Inp = header.Inp,
-                Ins = header.Ins,
-                Insr = header.Insr, // قاعده ارسال (ماده ۹) — جدول ۸۶ ص۹۳ V7.9
-                Insp = header.Insp,
-                Inty = header.Inty,
-                Irtaxid = ((header.Irtaxid == string.Empty) ? null : header.Irtaxid),
-                Sbc = ((header.Sbc == string.Empty) ? null : header.Sbc),
-                Scc = ((header.Scc == string.Empty) ? null : header.Scc),
-                Scln = ((header.Scln == string.Empty) ? null : header.Scln),
-                Setm = header.Setm,
-                Tadis = header.Tadis,
-                Tax17 = header.Tax17,
-                Taxid = ((header.Taxid == string.Empty) ? null : header.Taxid),
-                Tbill = header.Tbill,
-                Tdis = header.Tdis,
-                Tinb = ((header.Tinb == string.Empty) ? null : header.Tinb),
-                Tins = ((header.Tins == string.Empty) ? null : header.Tins),
-                Tob = header.Tob,
-                Tocv = ((header.Tocv == 0m) ? null : new decimal?(header.Tocv)),
-                Todam = header.Todam,
-                Tonw = ((header.Tonw == 0m) ? null : new decimal?(header.Tonw)),
-                Torv = ((header.Torv == 0m) ? null : new decimal?(header.Torv)),
-                Tprdis = header.Tprdis,
-                Tvam = header.Tvam,
-                Tvop = header.Tvop
-            };
-            foreach (TaxModel.InvoiceModel.Body item in body)
-            {
-                list2.Add(new InvoiceBodyDto
-                {
-                    Adis = item.Adis,
-                    Am = item.Am,
-                    Bros = item.Bros,
-                    Bsrn = ((item.Bsrn == string.Empty) ? null : item.Bsrn),
-                    Cfee = ((item.Cfee == 0m) ? null : new decimal?(item.Cfee)),
-                    Consfee = item.Consfee,
-                    Cop = item.Cop,
-                    Cut = ((item.Cut == string.Empty) ? null : item.Cut),
-                    Dis = item.Dis,
-                    Exr = ((item.Exr == 0m) ? null : new decimal?(item.Exr)),
-                    Fee = item.Fee,
-                    Mu = ((item.Mu == string.Empty) ? null : item.Mu),
-                    Nw = ((item.Nw == 0m) ? null : new decimal?(item.Nw)),
-                    Odam = item.Odam,
-                    Odr = item.Odr,
-                    Odt = ((item.Odt == string.Empty) ? null : item.Odt),
-                    Olam = item.Olam,
-                    Olr = item.Olr,
-                    Olt = ((item.Olt == string.Empty) ? null : item.Olt),
-                    Prdis = item.Prdis,
-                    Spro = item.Spro,
-                    Sscv = ((item.Sscv == 0m) ? null : new decimal?(item.Sscv)),
-                    Ssrv = ((item.Ssrv == 0m) ? null : new decimal?(item.Ssrv)),
-                    Sstid = ((item.Sstid == string.Empty) ? null : item.Sstid),
-                    Sstt = ((item.Sstt == string.Empty) ? null : item.Sstt),
-                    Tcpbs = item.Tcpbs,
-                    Tsstam = item.Tsstam,
-                    Vam = item.Vam,
-                    Vop = item.Vop,
-                    Vra = item.Vra
-                });
-            }
-
-            foreach (TaxModel.InvoiceModel.Payment item2 in payment)
-            {
-                list3.Add(new PaymentDto
-                {
-                    Acn = item2.Acn,
-                    Iinn = item2.Iinn,
-                    Pcn = item2.Pcn,
-                    Pdt = item2.Pdt,
-                    Pid = item2.Pid,
-                    Pmt = item2.Pmt,
-                    Pv = item2.Pv,
-                    Trmn = item2.Trmn,
-                    Trn = item2.Trn
-                });
-            }
-
-            list4.Add(new InvoiceExtension());
-            list.Add(new InvoiceDto
-            {
-                Header = header2,
-                Body = list2,
-                Payments = list3,
-                Extension = list4
-            });
+            List<InvoiceDto> list = new List<InvoiceDto> { ToInvoiceDto(header, body, payment) };
 
             TaxModel.SendInvoicesModel sendInvoicesModel = new TaxModel.SendInvoicesModel();
             HttpResponse<AsyncResponseModel> httpResponse = _v2 != null
@@ -300,6 +195,123 @@ namespace Prg_Moadian.Service
             sendInvoicesModel.TaxId = header.Taxid;
             return sendInvoicesModel;
 
+        }
+
+        /// <summary>
+        /// InvoiceDto ِ SDK از مدلِ برنامه (همان نگاشتِ قبلیِ SendInvoices).
+        /// فیلدهای اعشاری بی صفرِ انتهایی می‌روند (NormalizeDecimal ِ نسخه ۲): SDK امضای بسته را از متنِ همین عدد می‌سازد
+        /// و سامانه صفرِ انتهایی را حساب نمی‌کند. ارسالِ مجدد و صورتحسابِ اصلاحی ردیف‌ها را از TAXDTL می‌خوانند و مقیاسِ ستون
+        /// (Fee = 6450000.00000000، Vra = 0.00) دست‌نخورده می‌ماند، چون setter ِ TAXDTL مقدارِ برابر را عوض نمی‌کند؛ سامانه‌ی
+        /// آزمایشیِ واقعی هر دو را با 4212 «امضا بسته صحیح نمی باشد» رد کرد (۱۴۰۵/۰۹/۱۲). عددِ اعشاریِ واقعی مثلِ 536.3
+        /// همان می‌ماند و پیش از این هم پذیرفته می‌شد.
+        /// </summary>
+        public static InvoiceDto ToInvoiceDto(TaxModel.InvoiceModel.Header header, List<TaxModel.InvoiceModel.Body> body, List<TaxModel.InvoiceModel.Payment> payment)
+        {
+            List<InvoiceBodyDto> list2 = new List<InvoiceBodyDto>();
+            List<PaymentDto> list3 = new List<PaymentDto>();
+            List<InvoiceExtension> list4 = new List<InvoiceExtension>();
+            InvoiceHeaderDto header2 = new InvoiceHeaderDto
+            {
+                Bbc = ((header.Bbc == string.Empty) ? null : header.Bbc),
+                Bid = ((header.Bid == string.Empty) ? null : header.Bid),
+                Billid = ((header.Billid == string.Empty) ? null : header.Billid),
+                Bpc = ((header.Bpc == string.Empty) ? null : header.Bpc),
+                Bpn = ((header.Bpn == string.Empty) ? null : header.Bpn),
+                Cap = header.Cap,
+                Cdcd = ((header.Cdcd == 0) ? null : new int?(header.Cdcd)),
+                Cdcn = ((header.Cdcn == string.Empty) ? null : header.Cdcn),
+                Crn = ((header.Crn == string.Empty) ? null : header.Crn),
+                Ft = ((header.Ft == 0) ? null : new int?(header.Ft)),
+                Indati2m = header.Indati2m,
+                Indatim = header.Indatim,
+                Inno = ((header.Inno == string.Empty) ? null : header.Inno),
+                Inp = header.Inp,
+                Ins = header.Ins,
+                Insr = header.Insr, // قاعده ارسال (ماده ۹) — جدول ۸۶ ص۹۳ V7.9
+                Insp = header.Insp,
+                Inty = header.Inty,
+                Irtaxid = ((header.Irtaxid == string.Empty) ? null : header.Irtaxid),
+                Sbc = ((header.Sbc == string.Empty) ? null : header.Sbc),
+                Scc = ((header.Scc == string.Empty) ? null : header.Scc),
+                Scln = ((header.Scln == string.Empty) ? null : header.Scln),
+                Setm = header.Setm,
+                Tadis = header.Tadis,
+                Tax17 = header.Tax17,
+                Taxid = ((header.Taxid == string.Empty) ? null : header.Taxid),
+                Tbill = header.Tbill,
+                Tdis = header.Tdis,
+                Tinb = ((header.Tinb == string.Empty) ? null : header.Tinb),
+                Tins = ((header.Tins == string.Empty) ? null : header.Tins),
+                Tob = header.Tob,
+                Tocv = ((header.Tocv == 0m) ? null : MoadianV2Transport.NormalizeDecimal(header.Tocv)),
+                Todam = header.Todam,
+                Tonw = ((header.Tonw == 0m) ? null : MoadianV2Transport.NormalizeDecimal(header.Tonw)),
+                Torv = ((header.Torv == 0m) ? null : new decimal?(header.Torv)),
+                Tprdis = header.Tprdis,
+                Tvam = header.Tvam,
+                Tvop = header.Tvop
+            };
+            foreach (TaxModel.InvoiceModel.Body item in body)
+            {
+                list2.Add(new InvoiceBodyDto
+                {
+                    Adis = item.Adis,
+                    Am = MoadianV2Transport.NormalizeDecimal(item.Am),
+                    Bros = item.Bros,
+                    Bsrn = ((item.Bsrn == string.Empty) ? null : item.Bsrn),
+                    Cfee = ((item.Cfee == 0m) ? null : MoadianV2Transport.NormalizeDecimal(item.Cfee)),
+                    Consfee = item.Consfee,
+                    Cop = item.Cop,
+                    Cut = ((item.Cut == string.Empty) ? null : item.Cut),
+                    Dis = item.Dis,
+                    Exr = ((item.Exr == 0m) ? null : new decimal?(item.Exr)),
+                    Fee = MoadianV2Transport.NormalizeDecimal(item.Fee),
+                    Mu = ((item.Mu == string.Empty) ? null : item.Mu),
+                    Nw = ((item.Nw == 0m) ? null : MoadianV2Transport.NormalizeDecimal(item.Nw)),
+                    Odam = item.Odam,
+                    Odr = MoadianV2Transport.NormalizeDecimal(item.Odr),
+                    Odt = ((item.Odt == string.Empty) ? null : item.Odt),
+                    Olam = item.Olam,
+                    Olr = MoadianV2Transport.NormalizeDecimal(item.Olr),
+                    Olt = ((item.Olt == string.Empty) ? null : item.Olt),
+                    Prdis = item.Prdis,
+                    Spro = item.Spro,
+                    Sscv = ((item.Sscv == 0m) ? null : MoadianV2Transport.NormalizeDecimal(item.Sscv)),
+                    Ssrv = ((item.Ssrv == 0m) ? null : new decimal?(item.Ssrv)),
+                    Sstid = ((item.Sstid == string.Empty) ? null : item.Sstid),
+                    Sstt = ((item.Sstt == string.Empty) ? null : item.Sstt),
+                    Tcpbs = item.Tcpbs,
+                    Tsstam = item.Tsstam,
+                    Vam = item.Vam,
+                    Vop = item.Vop,
+                    Vra = MoadianV2Transport.NormalizeDecimal(item.Vra)
+                });
+            }
+
+            foreach (TaxModel.InvoiceModel.Payment item2 in payment)
+            {
+                list3.Add(new PaymentDto
+                {
+                    Acn = item2.Acn,
+                    Iinn = item2.Iinn,
+                    Pcn = item2.Pcn,
+                    Pdt = item2.Pdt,
+                    Pid = item2.Pid,
+                    Pmt = item2.Pmt,
+                    Pv = item2.Pv,
+                    Trmn = item2.Trmn,
+                    Trn = item2.Trn
+                });
+            }
+
+            list4.Add(new InvoiceExtension());
+            return new InvoiceDto
+            {
+                Header = header2,
+                Body = list2,
+                Payments = list3,
+                Extension = list4
+            };
         }
 
         public HttpResponse<AsyncResponseModel> SendBatchInvoices(List<InvoiceDtoWrapper> wrapped)

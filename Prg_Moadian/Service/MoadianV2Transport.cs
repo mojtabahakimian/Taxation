@@ -660,7 +660,7 @@ namespace Prg_Moadian.Service
         private static long? ToLong(decimal? value)
             => value.HasValue ? (long)Math.Round(value.Value, 0, MidpointRounding.AwayFromZero) : null;
 
-        private static decimal? NormalizeDecimal(decimal? value)
+        internal static decimal? NormalizeDecimal(decimal? value)
         {
             if (!value.HasValue) return null;
             if (value.Value == 0m) return 0m;
