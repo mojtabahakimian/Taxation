@@ -63,16 +63,17 @@ internal static class TrackingWindow
             for (int i = 0; i < 2; i++)
             {
                 sendIdd = fn.GetNewIDD();
-                db.DoExecuteSQL(@"INSERT INTO dbo.TAXDTL (Taxid, Inno, NUMBER, TAG, TheStatus, IDD, CRT, ApiTypeSent, Tinb, RefrenceNumber, UID, Ins)
-                                  VALUES (N'TESTTAXID000000000034A', N'TEST', @n, @t, 'PENDING', @idd, GETDATE(), 1, N'', N'TESTREF34A', N'test-uid-34a', 1)",
+                db.DoExecuteSQL(@"INSERT INTO dbo.TAXDTL (Taxid, Inno, NUMBER, TAG, TheStatus, IDD, CRT, ApiTypeSent, Tinb, RefrenceNumber, UID, Ins, Insr)
+                                  VALUES (N'TESTTAXID000000000034A', N'TEST', @n, @t, 'PENDING', @idd, GETDATE(), 1, N'', N'TESTREF34A', N'test-uid-34a', 1, 1)",
                                 new { n = (double)(Lo + 3), t = (double)SendTag, idd = sendIdd });
             }
             grid = db.DoGetDataSQL<TRACK_TAXDTL>(TrackingQueries.GridSql(1, false, Range("T."))).ToList();
             var normal = grid.Where(g => g.Taxid == "TESTTAXID000000000034A").ToList();
-            check("۳۴-۲ گرید: اقلام یک ارسال یک ردیف می‌مانند و IDD ِ واقعی را دارند (قبلاً null بود)",
+            check("۳۴-۲ گرید: اقلام یک ارسال یک ردیف می‌مانند، IDD واقعی و Insr ماده ۹ را دارند",
                   normal.Count == 1 && normal[0].LineCount == 2 && normal[0].IDD == sendIdd &&
+                  normal[0].Insr == 1 && normal[0].Article9Label == "ماده ۹" &&
                   grid.Where(g => g.TheStatus == "LOCAL_ERROR").All(g => g.IDD != null && localIdds.Contains(g.IDD.Value)),
-                  $"ردیف‌ها={normal.Count} اقلام={normal.FirstOrDefault()?.LineCount} IDD={normal.FirstOrDefault()?.IDD}/{sendIdd}");
+                  $"ردیف‌ها={normal.Count} اقلام={normal.FirstOrDefault()?.LineCount} IDD={normal.FirstOrDefault()?.IDD}/{sendIdd} Insr={normal.FirstOrDefault()?.Insr}");
 
             // ---------------- ۳۴-۳ و ۳۴-۴ : EXPIRED ----------------
             db.DoExecuteSQL(@"INSERT INTO dbo.TAXDTL (Taxid, Inno, NUMBER, TAG, TheStatus, IDD, CRT, ApiTypeSent, Tinb, RefrenceNumber, UID, Ins)

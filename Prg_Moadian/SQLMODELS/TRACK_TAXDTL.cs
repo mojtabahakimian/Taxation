@@ -8,7 +8,9 @@
         public int? Inty { get; set; }
         public int? Inp { get; set; }
         public int? Ins { get; set; }
+        public int? Insr { get; set; }
         public int? IDD { get; set; }
+        public string Article9Label => Insr == 1 ? "ماده ۹" : "عادی";
         /// <summary>
         /// تعداد سطر فاکتور
         /// </summary>

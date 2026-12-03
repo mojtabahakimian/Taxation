@@ -1564,5 +1564,28 @@ internal static class Program
         Check("۳۵-۱۳ ارسال تکی هر سه تصمیم مستقل را دارد و همه مسیرها پیش از ارسال وجود ستون Insr را تضمین می‌کنند",
               hasThreeChoices && ensuresInsrEverywhere,
               $"choices={hasThreeChoices} ensure={ensuresInsrEverywhere}");
+
+        var gridRows = new[]
+        {
+            new Prg_Moadian.SQLMODELS.TRACK_TAXDTL { NUMBER = 9565, Insr = 1, TheStatus = "SUCCESS" },
+            new Prg_Moadian.SQLMODELS.TRACK_TAXDTL { NUMBER = 9571, Insr = null, TheStatus = "SUCCESS" },
+            new Prg_Moadian.SQLMODELS.TRACK_TAXDTL { NUMBER = 11284, Insr = null, TheStatus = "FAILED" },
+        };
+        var onlyArt9 = TrackingQueries.FilterRows(gridRows, "", true).ToList();
+        var art9PlusOtherSearch = TrackingQueries.FilterRows(gridRows, "9571", true).ToList();
+        var searchWordArt9 = TrackingQueries.FilterRows(gridRows, "ماده ۹", false).ToList();
+        var searchDigitNine = TrackingQueries.FilterRows(gridRows, "9", false).ToList();
+        Check("۳۵-۱۴ فیلتر و شمارش ماده ۹ در پنجره پیگیری ترکیب‌های متنی و تیک را درست می‌فیلتر می‌کند",
+              TrackingQueries.GridSql(0, true).Contains("Insr") &&
+              TrackingQueries.CountArticle9(gridRows) == 1 &&
+              TrackingQueries.CountArticle9(null) == 0 &&
+              gridRows[0].Article9Label == "ماده ۹" &&
+              gridRows[1].Article9Label == "عادی" &&
+              onlyArt9.Count == 1 && onlyArt9[0].NUMBER == 9565 &&
+              art9PlusOtherSearch.Count == 0 &&
+              searchWordArt9.Count == 1 && searchWordArt9[0].NUMBER == 9565 &&
+              searchDigitNine.Count == 2 &&
+              TrackingQueries.FilterRows(null, "9565", true).Count() == 0,
+              $"onlyArt9={onlyArt9.Count} comb={art9PlusOtherSearch.Count} word={searchWordArt9.Count} digit9={searchDigitNine.Count}");
     }
 }

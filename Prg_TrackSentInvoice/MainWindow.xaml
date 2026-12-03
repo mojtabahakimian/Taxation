@@ -118,11 +118,27 @@
                         </StackPanel>
 
                         <!-- Time Filter -->
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,24,12" VerticalAlignment="Center">
                             <TextBlock Text="بازه زمانی:" VerticalAlignment="Center" Margin="0,0,8,0" Opacity="0.7"/>
                             <RadioButton GroupName="ZAMAN" x:Name="RD_LAST30" Content="۳۰ روز گذشته" Margin="0,0,12,0" IsChecked="True" Click="RD_LAST30_Click" Style="{StaticResource ClearRadioButtonStyle}"/>
                             <RadioButton GroupName="ZAMAN" x:Name="RD_ALL_TIME" Content="همه فاکتورها" Margin="0,0,0,0" IsChecked="False" Click="RD_ALL_TIME_Click" Style="{StaticResource ClearRadioButtonStyle}"/>
                         </StackPanel>
+
+                        <!-- Article 9 Filter -->
+                        <CheckBox x:Name="CHK_ONLY_ARTICLE9" Content="فقط ماده ۹" Margin="0,0,0,12" VerticalAlignment="Center"
+                                  Checked="CHK_ONLY_ARTICLE9_Changed" Unchecked="CHK_ONLY_ARTICLE9_Changed"
+                                  ToolTip="نمایش فقط صورت‌حساب‌های ارسال‌شده با گزینه ماده ۹ (خارج از مهلت ۱۲ روزه)">
+                            <CheckBox.Style>
+                                <Style TargetType="CheckBox" BasedOn="{StaticResource MaterialDesignCheckBox}">
+                                    <Style.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter Property="FontWeight" Value="Bold"/>
+                                            <Setter Property="Foreground" Value="#FF0D47A1"/>
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </CheckBox.Style>
+                        </CheckBox>
                     </WrapPanel>
                 </Grid>
             </Border>
@@ -419,6 +435,44 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
 
+                        <DataGridTemplateColumn Header="قاعده ارسال" Width="Auto" ClipboardContentBinding="{Binding Article9Label}">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border CornerRadius="10" Padding="10,3" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="4,0">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="Transparent"/>
+                                                <Setter Property="BorderThickness" Value="0"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Insr}" Value="1">
+                                                        <Setter Property="Background" Value="#FFE3F2FD"/>
+                                                        <Setter Property="BorderBrush" Value="#FF64B5F6"/>
+                                                        <Setter Property="BorderThickness" Value="1"/>
+                                                        <Setter Property="ToolTip" Value="ارسال خارج از مهلت ۱۲ روزه (موضوع ماده ۹)"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock FontSize="12" TextAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="{x:Type TextBlock}">
+                                                    <Setter Property="Text" Value="عادی"/>
+                                                    <Setter Property="Foreground" Value="#FF9E9E9E"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Insr}" Value="1">
+                                                            <Setter Property="Text" Value="ماده ۹"/>
+                                                            <Setter Property="Foreground" Value="#FF0D47A1"/>
+                                                            <Setter Property="FontWeight" Value="Bold"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
                         <!-- شماره فاکتور داخلی حالا از ستون NUMBER می‌آید؛ Inno دیگر شماره فاکتور را در خود ندارد -->
                         <DataGridTextColumn Binding="{Binding NUMBER, StringFormat='{}{0:0}'}" Header="شماره فاکتور (حواله) داخلی" Width="Auto"/>
                         <DataGridTextColumn x:Name="innoColumn" Binding="{Binding Inno}" Header="سریال حافظه مالیاتی Inno" Width="Auto"/>
@@ -492,6 +546,12 @@
                     <TextBlock Text="تعداد فاکتورهای نمایش داده شده:" VerticalAlignment="Center" Opacity="0.7" FontWeight="Medium"/>
                     <!-- Bound to the code-behind element, kept x:Name -->
                     <TextBlock x:Name="LabelRowCounter" Text="{Binding ElementName=INVOCIE_DTGR, Path=Items.Count, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" Margin="8,0,0,0" FontWeight="SemiBold"/>
+                    <Border x:Name="BadgeArticle9Summary" Visibility="Collapsed" Margin="16,0,0,0" Padding="10,2" CornerRadius="10" Background="#FFE3F2FD" BorderBrush="#FF64B5F6" BorderThickness="1" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="ماده ۹:" FontSize="12" FontWeight="SemiBold" Foreground="#FF0D47A1" Margin="0,0,4,0"/>
+                            <TextBlock x:Name="TxtArticle9Count" Text="0" FontSize="12" FontWeight="Bold" Foreground="#FF0D47A1"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </DockPanel>
         </materialDesign:ColorZone>

@@ -55,6 +55,12 @@ namespace Prg_TrackSentInvoice
         /// برای جلوگیری از تداخل کار های دیگر با تایمر
         /// </summary>
         public bool IsOtherProccessingNow { get; set; } = false;
+        /// <summary>
+        /// ارسالِ مجدد در جریان است. استعلام (دستی و تایمر) و پنجره‌ی اصلاحی TaxApiService.Instance ِ مشترک را با سامانه‌ی
+        /// انتخاب‌شده از نو Init می‌کنند و بقیه‌ی ارسال‌های همان حلقه به سامانه یا حافظه‌ی دیگر می‌رفتند؛ تا پایانِ حلقه هیچ‌کدام
+        /// اجرا نمی‌شود و ارسالِ مجددِ دوم هم شروع نمی‌شود. IsOtherProccessingNow کافی نیست: چند رویداد بی‌شرط falseش می‌کنند.
+        /// </summary>
+        private bool ResendInProgress { get; set; } = false;
         private bool NowIsReady { get; set; } = false;
 
 
@@ -234,7 +240,7 @@ namespace Prg_TrackSentInvoice
         {
             if (IsTheTimerStillWorking) return; // جلوگیری از اینکه تایمر هنوز در حال کار است.
 
-            if (IsOtherProccessingNow is false) // تداخل با حالت دستی نداشته باشه 
+            if (IsOtherProccessingNow is false && !ResendInProgress) // تداخل با حالت دستی و ارسال مجدد نداشته باشه
             {
                 IsTheTimerStillWorking = true;
 
@@ -375,6 +381,8 @@ namespace Prg_TrackSentInvoice
 
             bool isOnlyLast30Days = Convert.ToBoolean(RD_LAST30.IsChecked);
 
+            CL_ScriptUpdateDB.EnsureTaxDtlInsrColumn(dbms);
+
             // متن کوئری در Prg_Moadian/FUNCTIONS/TrackingQueries.cs است (گروه ۳۴ تست‌ها).
             TAXDTL_DATA = dbms.DoGetDataSQL<TRACK_TAXDTL>(TrackingQueries.GridSql(_apitypesent, isOnlyLast30Days)).ToList();
             foreach (var item in TAXDTL_DATA)
@@ -387,43 +395,38 @@ namespace Prg_TrackSentInvoice
                 item.PersianCRT = Functions.ConvertToPersianDate((DateTime)item.CRT);
             }
 
-            if (IsTextSearchCorrected) //فیلتر بر اساس جستجو کاربر
+            ApplyCurrentFilters();
+        }
+        private void ApplyCurrentFilters()
+        {
+            var source = TAXDTL_DATA ?? Enumerable.Empty<TRACK_TAXDTL>();
+            int art9Count = TrackingQueries.CountArticle9(source);
+            TxtArticle9Count.Text = art9Count.ToString();
+            BadgeArticle9Summary.Visibility = art9Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            bool onlyArticle9 = CHK_ONLY_ARTICLE9.IsChecked == true;
+            if (IsTextSearchCorrected || onlyArticle9)
             {
-                FilterFreshDataGrid(TAXDTL_DATA);
+                INVOCIE_DTGR.ItemsSource = null; // Unbind data
+                INVOCIE_DTGR.ItemsSource = TrackingQueries.FilterRows(source, SEARCHBOX.Text, onlyArticle9).ToList();
             }
             else // همه
             {
                 INVOCIE_DTGR.ItemsSource = TAXDTL_DATA;
             }
         }
-        private void FilterFreshDataGrid(IEnumerable<TRACK_TAXDTL> data)
+
+        private void CHK_ONLY_ARTICLE9_Changed(object sender, RoutedEventArgs e)
         {
-            INVOCIE_DTGR.ItemsSource = null; // Unbind data
-            INVOCIE_DTGR.ItemsSource = ApplyFilter(TAXDTL_DATA, SEARCHBOX.Text.Trim().ToLower()); // Update filtered data
-        }
-        private IEnumerable<TRACK_TAXDTL> ApplyFilter(IEnumerable<TRACK_TAXDTL> data, string searchText)
-        {
-            return data.Where(item =>
-                (item.ROWNUMBER?.ToString().ToLower().Contains(searchText) ?? false) ||
-                (item.Taxid?.ToLower().Contains(searchText) ?? false) ||
-                (item.IDD?.ToString().ToLower().Contains(searchText) ?? false) ||
-                (item.TheStatus?.ToLower().Contains(searchText) ?? false) ||
-                (item.Inno?.ToLower().Contains(searchText) ?? false) ||
-                // شماره فاکتور داخلی دیگر داخل Inno نیست، پس باید مستقیم روی NUMBER هم
-                // جستجو شود وگرنه کاربر نمی‌تواند فاکتورش را پیدا کند.
-                (item.NUMBER?.ToString("0").Contains(searchText) ?? false) ||
-                (item.RefrenceNumber?.ToLower().Contains(searchText) ?? false) ||
-                (item.TheConfirmationReferenceId?.ToLower().Contains(searchText) ?? false) ||
-                (item.TheError?.ToLower().Contains(searchText) ?? false) ||
-                (item.SentTaxMemory?.ToLower().Contains(searchText) ?? false) ||
-                (item.TheSuccess?.ToString().ToLower().Contains(searchText) ?? false));
+            if (!IsLoaded) return;
+            ApplyCurrentFilters();
         }
 
         private void SEARCH_BUTTON_Click(object sender, RoutedEventArgs e)
         {
             if (IsTextSearchCorrected) //اگر توی متن باکس هم واقعا چیزی هم نوشته شده بود ایندفعه بیا سرچ کن
             {
-                FilterFreshDataGrid(ApplyFilter(TAXDTL_DATA, SEARCHBOX.Text.ToLower()));
+                ApplyCurrentFilters();
             }
             else
             {
@@ -467,6 +470,11 @@ namespace Prg_TrackSentInvoice
         }
         private void ESTELAM_BTN_Click(object sender, RoutedEventArgs e)
         {
+            if (ResendInProgress)
+            {
+                new Msgwin(false, "ارسال مجدد در حال انجام است؛ بعد از پایان آن استعلام بگیرید.").ShowDialog();
+                return;
+            }
             IsOtherProccessingNow = true;
 
             try
@@ -918,6 +926,11 @@ namespace Prg_TrackSentInvoice
                         else
                             _apitypesent = 0;
 
+                        if (ResendInProgress)
+                        {
+                            new Msgwin(false, "ارسال مجدد در حال انجام است؛ بعد از پایان آن دوباره امتحان کنید.").ShowDialog();
+                            return;
+                        }
                         WIN_MODIFYINVOICE WINMODIFY = new WIN_MODIFYINVOICE();
                         WINMODIFY.TaxURL = TaxURL;
                         WINMODIFY.APITYPESENT_PARAM = _apitypesent.ToString();
@@ -930,6 +943,11 @@ namespace Prg_TrackSentInvoice
         }
         private void MenuItem_Click(object sender, RoutedEventArgs e)
         {
+            if (ResendInProgress)
+            {
+                new Msgwin(false, "ارسال مجدد در حال انجام است؛ بعد از پایان آن دوباره امتحان کنید.").ShowDialog();
+                return;
+            }
             if (INVOCIE_DTGR.SelectedItem is not null)
             {
                 IsOtherProccessingNow = true;
@@ -1092,6 +1110,7 @@ namespace Prg_TrackSentInvoice
                     headerRow.CreateCell(15).SetCellValue("تاریخ ارسال به شمسی");
 
                     headerRow.CreateCell(16).SetCellValue("تعداد سطر فاکتور");
+                    headerRow.CreateCell(17).SetCellValue("قاعده ارسال");
 
 
                     // Add data from the DataGrid to the worksheet
@@ -1163,6 +1182,7 @@ namespace Prg_TrackSentInvoice
                         dataRow.CreateCell(14).SetCellValue(item.CRT.ToString());
                         dataRow.CreateCell(15).SetCellValue(item.PersianCRT);
                         dataRow.CreateCell(16).SetCellValue((double)item.LineCount);
+                        dataRow.CreateCell(17).SetCellValue(item.Article9Label);
                     }
 
                     // Generate a file name with date and time
@@ -1225,6 +1245,7 @@ namespace Prg_TrackSentInvoice
                     headerRow.CreateCell(7).SetCellValue("ارسال شده به سرور");
                     headerRow.CreateCell(8).SetCellValue("موفقیت");
                     headerRow.CreateCell(9).SetCellValue("تاریخ ارسال");
+                    headerRow.CreateCell(10).SetCellValue("قاعده ارسال");
 
                     int currentRow = 1;
 
@@ -1249,6 +1270,7 @@ namespace Prg_TrackSentInvoice
                         masterRow.CreateCell(7).SetCellValue(firstInvoice.ApiTypeSent.ToString());
                         masterRow.CreateCell(8).SetCellValue(firstInvoice.TheSuccess.ToString());
                         masterRow.CreateCell(9).SetCellValue(firstInvoice.CRT.ToString());
+                        masterRow.CreateCell(10).SetCellValue(firstInvoice.Article9Label);
 
                         // Detail Rows (Details of Items)
                         foreach (var invoice in invoiceGroup)
@@ -1513,7 +1535,7 @@ namespace Prg_TrackSentInvoice
                     return s == "PENDING" || s == "IN_PROGRESS" || s == "FAILED" || s == "EXPIRED";   // EXPIRED = PENDING ِ بیش از ۳۱ روز؛ ارسال مجدد همان taxid است و بی‌خطر
                 });
 
-                RESEND_BTN.IsEnabled = allResendable;
+                RESEND_BTN.IsEnabled = allResendable && !ResendInProgress;
             }
             else
             {
@@ -1522,7 +1544,12 @@ namespace Prg_TrackSentInvoice
         }
         private async void RESEND_BTN_Click(object sender, RoutedEventArgs e)
         {
-            if (!RESEND_BTN.IsEnabled) return;
+            if (!RESEND_BTN.IsEnabled || ResendInProgress) return;
+            if (BGWorker.IsBusy)   // استعلام خودکار همان TaxApiService.Instance را به کار دارد
+            {
+                new Msgwin(false, "استعلام خودکار در حال انجام است؛ چند لحظه بعد دوباره امتحان کنید.").ShowDialog();
+                return;
+            }
 
             var selectedItems = INVOCIE_DTGR.SelectedItems.Cast<TRACK_TAXDTL>().ToList();
             if (!selectedItems.Any())
@@ -1619,6 +1646,7 @@ namespace Prg_TrackSentInvoice
             STATUS_LABEL.Visibility = Visibility.Visible;
             RESEND_BTN.IsEnabled = false;
             IsOtherProccessingNow = true;
+            ResendInProgress = true;
             int successCount = 0;
             int failCount = 0;
 
@@ -1804,6 +1832,7 @@ namespace Prg_TrackSentInvoice
                 STATUS_LABEL.Visibility = Visibility.Hidden;
                 RESEND_BTN.IsEnabled = true;
                 IsOtherProccessingNow = false;
+                ResendInProgress = false;
                 RefGetData();
                 new Msgwin(false, $"عملیات ارسال مجدد تکمیل شد.\nموفق: {successCount}\nناموفق: {failCount}").ShowDialog();
             }

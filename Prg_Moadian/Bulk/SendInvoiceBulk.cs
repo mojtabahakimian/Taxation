@@ -295,7 +295,7 @@ namespace Prg_Moadian.Bulk
                     try
                     {
                         // ❷ فراخوانی وب‌سرویس
-                        var response = await Task.Run(() => TaxApiService.Instance.TaxApis.SendTspInvoices(wrapped, null)).ConfigureAwait(false);
+                        var response = await Task.Run(() => TaxService.WithInvariantCulture(() => TaxApiService.Instance.TaxApis.SendTspInvoices(wrapped, null))).ConfigureAwait(false);
 
                         // بررسی قطعی بودن پاسخ سرور
                         if (response == null || response.Body == null)
@@ -944,7 +944,9 @@ namespace Prg_Moadian.Bulk
                 Sstid = l.sstid, //شناسه کالا/خدمت //CODE	STUF_DEF
                 Sstt = sendOptionalItemName ? l.KALA : null, //شرح اختیاری کالا/خدمت //NAME	STUF_DEF
                 Mu = l.mu, //واحد اندازه گیری //VNAMES	TCOD_VAHEDS
-                Am = l.MEGHk ?? 0, //تعداد/مقدار //MEGH	INVO_LST
+                // بی صفرِ انتهایی: Math.Round(…, 4) از 0.99999 «1.0000» و کسرِ مرجوعی از 2.5 − 0.5 «2.0» می‌سازد و SDK
+                // امضا را از متنِ همین عدد می‌سازد (4212 «امضا بسته صحیح نمی باشد»؛ TaxService.NormalizeDecimal را ببینید)
+                Am = TaxService.NormalizeDecimal(l.MEGHk ?? 0), //تعداد/مقدار //MEGH	INVO_LST
                 Fee = l.MABL ?? 0, //مبلغ واحد //MABL	INVO_LST
                 Prdis = l.MABL_K ?? 0, //مبلغ قبل از تخفیف //MABL_K	INVO_LST
                 Dis = l.N_MOIN ?? 0, //مبلغ تخفیف //N_MOIN	INVO_LST

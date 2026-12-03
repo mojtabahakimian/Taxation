@@ -1,0 +1,13 @@
+[Bb]in/
+[Oo]bj/
+.vs/
+packages/
+TestResults/
+test-results/
+TestOutputs/
+artifacts/
+tmp/
+node_modules/
+PublishProfiles/
+*.csproj.user
+*.suo

@@ -1,3 +1,8 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Prg_Moadian.SQLMODELS;
+
 namespace Prg_Moadian.FUNCTIONS
 {
     /// <summary>
@@ -67,6 +72,7 @@ namespace Prg_Moadian.FUNCTIONS
                          MAX(T.Inty) AS Inty,
                          MAX(T.Inp) AS Inp,
                          MAX(T.Ins) AS Ins,
+                         MAX(T.Insr) AS Insr,
                          MAX(T.IDD) AS IDD,
                          COUNT(*) AS LineCount,
                          T.UID,
@@ -97,5 +103,43 @@ namespace Prg_Moadian.FUNCTIONS
                      ORDER BY
                          CRT DESC;";
         }
+
+        /// <summary>
+        /// فیلتر یکنواخت ردیف‌های پنجرهٔ پیگیری بر اساس متن جستجو و گزینهٔ «فقط ماده ۹».
+        /// </summary>
+        public static IEnumerable<TRACK_TAXDTL> FilterRows(IEnumerable<TRACK_TAXDTL>? data, string? searchText, bool onlyArticle9)
+        {
+            if (data == null) return Enumerable.Empty<TRACK_TAXDTL>();
+
+            string q = (searchText ?? "").Trim().ToLowerInvariant();
+            bool hasText = q.Length > 0;
+            string qNormalized = q.Replace(" ", "").Replace("۹", "9");
+            bool matchArticle9Text = hasText && qNormalized.StartsWith("ماده") && "ماده9".Contains(qNormalized);
+
+            return data.Where(item =>
+            {
+                if (onlyArticle9 && item.Insr != 1) return false;
+                if (!hasText) return true;
+
+                return (item.ROWNUMBER?.ToString().ToLower().Contains(q) ?? false) ||
+                       (item.Taxid?.ToLower().Contains(q) ?? false) ||
+                       (item.IDD?.ToString().ToLower().Contains(q) ?? false) ||
+                       (item.TheStatus?.ToLower().Contains(q) ?? false) ||
+                       (item.Inno?.ToLower().Contains(q) ?? false) ||
+                       // شماره فاکتور داخلی دیگر داخل Inno نیست، پس باید مستقیم روی NUMBER هم
+                       // جستجو شود وگرنه کاربر نمی‌تواند فاکتورش را پیدا کند.
+                       (item.NUMBER?.ToString("0").Contains(q) ?? false) ||
+                       (item.RefrenceNumber?.ToLower().Contains(q) ?? false) ||
+                       (item.TheConfirmationReferenceId?.ToLower().Contains(q) ?? false) ||
+                       (item.TheError?.ToLower().Contains(q) ?? false) ||
+                       (item.SentTaxMemory?.ToLower().Contains(q) ?? false) ||
+                       (item.TheSuccess?.ToString().ToLower().Contains(q) ?? false) ||
+                       (item.Insr == 1 && matchArticle9Text);
+            });
+        }
+
+        /// <summary>تعداد ردیف‌های ارسال‌شده با گزینهٔ ماده ۹ در مجموعهٔ جاری.</summary>
+        public static int CountArticle9(IEnumerable<TRACK_TAXDTL>? data)
+            => data?.Count(item => item.Insr == 1) ?? 0;
     }
 }
