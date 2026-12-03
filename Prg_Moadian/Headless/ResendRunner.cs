@@ -149,7 +149,9 @@ namespace Prg_Moadian.Headless
                         var bodies = CreateBodyListFromFullTaxDtl(originalInvoiceRows.ToList());
                         var payments = new List<TaxModel.InvoiceModel.Payment>();
                         Clean(header, bodies);
-                        WriteJsonLog(header, bodies, payments);
+                        // لاگ همان بسته‌ای است که می‌رود (عدد بی صفرِ انتهایی)، نه مدلِ برنامه با مقیاسِ ستون‌های TAXDTL
+                        var sent = TaxService.ToInvoiceDto(header, bodies, payments);
+                        WriteJsonLog(sent.Header, sent.Body, sent.Payments);
 
                         var sendResult = taxService.SendInvoices(header, bodies, payments);
 

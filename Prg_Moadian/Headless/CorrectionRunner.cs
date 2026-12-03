@@ -263,7 +263,9 @@ namespace Prg_Moadian.Headless
 
                     var (header, bodies) = BuildPayload(TAXDTL_DATA, taxidNew, indatim, indatim2, insrValue, IsEbtali);
                     var payments = new List<TaxModel.InvoiceModel.Payment>();
-                    ResendRunner.WriteJsonLog(header, bodies, payments);
+                    // لاگ همان بسته‌ای است که می‌رود (عدد بی صفرِ انتهایی)، نه مدلِ برنامه با مقیاسِ ستون‌های TAXDTL
+                    var sent = TaxService.ToInvoiceDto(header, bodies, payments);
+                    ResendRunner.WriteJsonLog(sent.Header, sent.Body, sent.Payments);
 
                     sendInvoicesModel = taxService.SendInvoices(header, bodies, payments);
                     foreach (var row in TAXDTL_DATA)

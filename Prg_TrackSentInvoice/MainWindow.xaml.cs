@@ -55,6 +55,12 @@ namespace Prg_TrackSentInvoice
         /// برای جلوگیری از تداخل کار های دیگر با تایمر
         /// </summary>
         public bool IsOtherProccessingNow { get; set; } = false;
+        /// <summary>
+        /// ارسالِ مجدد در جریان است. استعلام (دستی و تایمر) و پنجره‌ی اصلاحی TaxApiService.Instance ِ مشترک را با سامانه‌ی
+        /// انتخاب‌شده از نو Init می‌کنند و بقیه‌ی ارسال‌های همان حلقه به سامانه یا حافظه‌ی دیگر می‌رفتند؛ تا پایانِ حلقه هیچ‌کدام
+        /// اجرا نمی‌شود و ارسالِ مجددِ دوم هم شروع نمی‌شود. IsOtherProccessingNow کافی نیست: چند رویداد بی‌شرط falseش می‌کنند.
+        /// </summary>
+        private bool ResendInProgress { get; set; } = false;
         private bool NowIsReady { get; set; } = false;
 
 
@@ -215,7 +221,7 @@ namespace Prg_TrackSentInvoice
         {
             if (IsTheTimerStillWorking) return; // جلوگیری از اینکه تایمر هنوز در حال کار است.
 
-            if (IsOtherProccessingNow is false) // تداخل با حالت دستی نداشته باشه 
+            if (IsOtherProccessingNow is false && !ResendInProgress) // تداخل با حالت دستی و ارسال مجدد نداشته باشه
             {
                 IsTheTimerStillWorking = true;
 
@@ -527,6 +533,11 @@ namespace Prg_TrackSentInvoice
         }
         private void ESTELAM_BTN_Click(object sender, RoutedEventArgs e)
         {
+            if (ResendInProgress)
+            {
+                new Msgwin(false, "ارسال مجدد در حال انجام است؛ بعد از پایان آن استعلام بگیرید.").ShowDialog();
+                return;
+            }
             IsOtherProccessingNow = true;
 
             try
@@ -764,6 +775,11 @@ WHERE t.RefrenceNumber = @RefrenceNumber AND t.Taxid IS NOT NULL";
                         else
                             _apitypesent = 0;
 
+                        if (ResendInProgress)
+                        {
+                            new Msgwin(false, "ارسال مجدد در حال انجام است؛ بعد از پایان آن دوباره امتحان کنید.").ShowDialog();
+                            return;
+                        }
                         WIN_MODIFYINVOICE WINMODIFY = new WIN_MODIFYINVOICE();
                         WINMODIFY.TaxURL = TaxURL;
                         WINMODIFY.APITYPESENT_PARAM = _apitypesent.ToString();
@@ -776,6 +792,11 @@ WHERE t.RefrenceNumber = @RefrenceNumber AND t.Taxid IS NOT NULL";
         }
         private void MenuItem_Click(object sender, RoutedEventArgs e)
         {
+            if (ResendInProgress)
+            {
+                new Msgwin(false, "ارسال مجدد در حال انجام است؛ بعد از پایان آن دوباره امتحان کنید.").ShowDialog();
+                return;
+            }
             if (INVOCIE_DTGR.SelectedItem is not null)
             {
                 IsOtherProccessingNow = true;
@@ -1361,7 +1382,7 @@ WHERE t.RefrenceNumber = @RefrenceNumber AND t.Taxid IS NOT NULL";
                     return s == "PENDING" || s == "IN_PROGRESS" || s == "FAILED";
                 });
 
-                RESEND_BTN.IsEnabled = allResendable;
+                RESEND_BTN.IsEnabled = allResendable && !ResendInProgress;
             }
             else
             {
@@ -1370,7 +1391,12 @@ WHERE t.RefrenceNumber = @RefrenceNumber AND t.Taxid IS NOT NULL";
         }
         private async void RESEND_BTN_Click(object sender, RoutedEventArgs e)
         {
-            if (!RESEND_BTN.IsEnabled) return;
+            if (!RESEND_BTN.IsEnabled || ResendInProgress) return;
+            if (BGWorker.IsBusy)   // استعلام خودکار همان TaxApiService.Instance را به کار دارد
+            {
+                new Msgwin(false, "استعلام خودکار در حال انجام است؛ چند لحظه بعد دوباره امتحان کنید.").ShowDialog();
+                return;
+            }
 
             var selectedItems = INVOCIE_DTGR.SelectedItems.Cast<TRACK_TAXDTL>().ToList();
             if (!selectedItems.Any())
@@ -1430,6 +1456,7 @@ WHERE t.RefrenceNumber = @RefrenceNumber AND t.Taxid IS NOT NULL";
             STATUS_LABEL.Visibility = Visibility.Visible;
             RESEND_BTN.IsEnabled = false;
             IsOtherProccessingNow = true;
+            ResendInProgress = true;
             int successCount = 0;
             int failCount = 0;
 
@@ -1615,6 +1642,7 @@ WHERE t.RefrenceNumber = @RefrenceNumber AND t.Taxid IS NOT NULL";
                 STATUS_LABEL.Visibility = Visibility.Hidden;
                 RESEND_BTN.IsEnabled = true;
                 IsOtherProccessingNow = false;
+                ResendInProgress = false;
                 RefGetData();
                 new Msgwin(false, $"عملیات ارسال مجدد تکمیل شد.\nموفق: {successCount}\nناموفق: {failCount}").ShowDialog();
             }
