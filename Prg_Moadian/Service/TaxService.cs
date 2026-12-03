@@ -111,6 +111,31 @@ namespace Prg_Moadian.Service
             return new DateTimeOffset(DateTime.SpecifyKind(dateTime, DateTimeKind.Unspecified), iranOffset).ToUnixTimeMilliseconds();
         }
 
+        /// <summary>
+        /// عددِ اعشاری بی صفرِ انتهایی (6450000.00000000 → 6450000، 0.00 → 0). SDK امضای بسته را از متنِ همین عدد می‌سازد و سامانه
+        /// صفرِ انتهایی را حساب نمی‌کند؛ ارسالِ مجدد و پنجره‌ی اصلاحی اقلام را از TAXDTL می‌خوانند و مقیاسِ ستون (Fee decimal(18,8)،
+        /// Vra decimal(4,2)، …) می‌ماند، چون setter ِ TAXDTL مقدارِ برابر را عوض نمی‌کند. سامانه‌ی آزمایشیِ واقعی هر دو را با 4212
+        /// «امضا بسته صحیح نمی باشد» رد کرد (۱۴۰۵/۰۹/۱۲، از سفیر). همان NormalizeDecimal ِ نسخه‌ی سفیر؛ عددِ اعشاریِ واقعی (536.3) همان می‌ماند.
+        /// همه‌ی فیلدهای اعشاری با این می‌روند (پنجره‌ی اصلاحی تخفیفِ تایپ‌شده‌ی «1000.00» را هم نگه می‌دارد) و ارسال گروهی Am را.
+        /// </summary>
+        internal static decimal NormalizeDecimal(decimal value)
+            => value == 0m ? 0m
+             : decimal.Parse(value.ToString("0.############################", System.Globalization.CultureInfo.InvariantCulture),
+                             System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// ارسالِ صورتحساب با فرهنگِ Invariant. SDK متنِ امضا را با ToString() ِ فرهنگِ جاری می‌سازد (Newtonsoft JValue)، ولی
+        /// بدنه‌ی JSON همیشه «.» دارد؛ با فرهنگِ fa-IR ِ بی‌تغییر جداکننده «٫» است و 536.3 با «536٫3» امضا می‌شد (4212).
+        /// جایی که جداکننده همان «.» است فرقی نمی‌کند.
+        /// </summary>
+        public static T WithInvariantCulture<T>(Func<T> send)
+        {
+            var saved = System.Globalization.CultureInfo.CurrentCulture;
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+            try { return send(); }
+            finally { System.Globalization.CultureInfo.CurrentCulture = saved; }
+        }
+
         /// <param name="uid">
         /// اگر داده شود، بسته با همین uid می‌رود (SendTspInvoices با FiscalId خالی — همان
         /// بستهٔ SendInvoices، فقط uid از ما؛ همان راهی که ارسال گروهی از ۱۴۰۵/۰۷/۲۲ می‌رود).
@@ -130,7 +155,7 @@ namespace Prg_Moadian.Service
                 Billid = ((header.Billid == string.Empty) ? null : header.Billid),
                 Bpc = ((header.Bpc == string.Empty) ? null : header.Bpc),
                 Bpn = ((header.Bpn == string.Empty) ? null : header.Bpn),
-                Cap = header.Cap,
+                Cap = NormalizeDecimal(header.Cap),
                 Cdcd = ((header.Cdcd == 0) ? null : new int?(header.Cdcd)),
                 Cdcn = ((header.Cdcn == string.Empty) ? null : header.Cdcn),
                 Crn = ((header.Crn == string.Empty) ? null : header.Crn),
@@ -141,63 +166,63 @@ namespace Prg_Moadian.Service
                 Inp = header.Inp,
                 Ins = header.Ins,
                 Insr = header.Insr, // قاعده ارسال (ماده ۹) — جدول ۸۶ ص۹۳ V7.9
-                Insp = header.Insp,
+                Insp = NormalizeDecimal(header.Insp),
                 Inty = header.Inty,
                 Irtaxid = ((header.Irtaxid == string.Empty) ? null : header.Irtaxid),
                 Sbc = ((header.Sbc == string.Empty) ? null : header.Sbc),
                 Scc = ((header.Scc == string.Empty) ? null : header.Scc),
                 Scln = ((header.Scln == string.Empty) ? null : header.Scln),
                 Setm = header.Setm,
-                Tadis = header.Tadis,
-                Tax17 = header.Tax17,
+                Tadis = NormalizeDecimal(header.Tadis),
+                Tax17 = NormalizeDecimal(header.Tax17),
                 Taxid = ((header.Taxid == string.Empty) ? null : header.Taxid),
-                Tbill = header.Tbill,
-                Tdis = header.Tdis,
+                Tbill = NormalizeDecimal(header.Tbill),
+                Tdis = NormalizeDecimal(header.Tdis),
                 Tinb = ((header.Tinb == string.Empty) ? null : header.Tinb),
                 Tins = ((header.Tins == string.Empty) ? null : header.Tins),
                 Tob = header.Tob,
-                Tocv = ((header.Tocv == 0m) ? null : new decimal?(header.Tocv)),
-                Todam = header.Todam,
-                Tonw = ((header.Tonw == 0m) ? null : new decimal?(header.Tonw)),
-                Torv = ((header.Torv == 0m) ? null : new decimal?(header.Torv)),
-                Tprdis = header.Tprdis,
-                Tvam = header.Tvam,
-                Tvop = header.Tvop
+                Tocv = ((header.Tocv == 0m) ? null : new decimal?(NormalizeDecimal(header.Tocv))),
+                Todam = NormalizeDecimal(header.Todam),
+                Tonw = ((header.Tonw == 0m) ? null : new decimal?(NormalizeDecimal(header.Tonw))),
+                Torv = ((header.Torv == 0m) ? null : new decimal?(NormalizeDecimal(header.Torv))),
+                Tprdis = NormalizeDecimal(header.Tprdis),
+                Tvam = NormalizeDecimal(header.Tvam),
+                Tvop = NormalizeDecimal(header.Tvop)
             };
             foreach (TaxModel.InvoiceModel.Body item in body)
             {
                 list2.Add(new InvoiceBodyDto
                 {
-                    Adis = item.Adis,
-                    Am = item.Am,
-                    Bros = item.Bros,
+                    Adis = NormalizeDecimal(item.Adis),
+                    Am = NormalizeDecimal(item.Am),
+                    Bros = NormalizeDecimal(item.Bros),
                     Bsrn = ((item.Bsrn == string.Empty) ? null : item.Bsrn),
-                    Cfee = ((item.Cfee == 0m) ? null : new decimal?(item.Cfee)),
-                    Consfee = item.Consfee,
-                    Cop = item.Cop,
+                    Cfee = ((item.Cfee == 0m) ? null : new decimal?(NormalizeDecimal(item.Cfee))),
+                    Consfee = NormalizeDecimal(item.Consfee),
+                    Cop = NormalizeDecimal(item.Cop),
                     Cut = ((item.Cut == string.Empty) ? null : item.Cut),
-                    Dis = item.Dis,
-                    Exr = ((item.Exr == 0m) ? null : new decimal?(item.Exr)),
-                    Fee = item.Fee,
+                    Dis = NormalizeDecimal(item.Dis),
+                    Exr = ((item.Exr == 0m) ? null : new decimal?(NormalizeDecimal(item.Exr))),
+                    Fee = NormalizeDecimal(item.Fee),
                     Mu = ((item.Mu == string.Empty) ? null : item.Mu),
-                    Nw = ((item.Nw == 0m) ? null : new decimal?(item.Nw)),
-                    Odam = item.Odam,
-                    Odr = item.Odr,
+                    Nw = ((item.Nw == 0m) ? null : new decimal?(NormalizeDecimal(item.Nw))),
+                    Odam = NormalizeDecimal(item.Odam),
+                    Odr = NormalizeDecimal(item.Odr),
                     Odt = ((item.Odt == string.Empty) ? null : item.Odt),
-                    Olam = item.Olam,
-                    Olr = item.Olr,
+                    Olam = NormalizeDecimal(item.Olam),
+                    Olr = NormalizeDecimal(item.Olr),
                     Olt = ((item.Olt == string.Empty) ? null : item.Olt),
-                    Prdis = item.Prdis,
-                    Spro = item.Spro,
-                    Sscv = ((item.Sscv == 0m) ? null : new decimal?(item.Sscv)),
-                    Ssrv = ((item.Ssrv == 0m) ? null : new decimal?(item.Ssrv)),
+                    Prdis = NormalizeDecimal(item.Prdis),
+                    Spro = NormalizeDecimal(item.Spro),
+                    Sscv = ((item.Sscv == 0m) ? null : new decimal?(NormalizeDecimal(item.Sscv))),
+                    Ssrv = ((item.Ssrv == 0m) ? null : new decimal?(NormalizeDecimal(item.Ssrv))),
                     Sstid = ((item.Sstid == string.Empty) ? null : item.Sstid),
                     Sstt = ((item.Sstt == string.Empty) ? null : item.Sstt),
-                    Tcpbs = item.Tcpbs,
-                    Tsstam = item.Tsstam,
-                    Vam = item.Vam,
-                    Vop = item.Vop,
-                    Vra = item.Vra
+                    Tcpbs = NormalizeDecimal(item.Tcpbs),
+                    Tsstam = NormalizeDecimal(item.Tsstam),
+                    Vam = NormalizeDecimal(item.Vam),
+                    Vop = NormalizeDecimal(item.Vop),
+                    Vra = NormalizeDecimal(item.Vra)
                 });
             }
 
@@ -227,10 +252,10 @@ namespace Prg_Moadian.Service
             });
 
             TaxModel.SendInvoicesModel sendInvoicesModel = new TaxModel.SendInvoicesModel();
-            HttpResponse<AsyncResponseModel> httpResponse = string.IsNullOrWhiteSpace(uid)
+            HttpResponse<AsyncResponseModel> httpResponse = WithInvariantCulture(() => string.IsNullOrWhiteSpace(uid)
                 ? TaxApiService.Instance.TaxApis.SendInvoices(list, null)
                 : TaxApiService.Instance.TaxApis.SendTspInvoices(
-                    list.Select(dto => new InvoiceDtoWrapper { Invoice = dto, Uid = uid }).ToList(), null);
+                    list.Select(dto => new InvoiceDtoWrapper { Invoice = dto, Uid = uid }).ToList(), null));
             const string serverSideErrorMessage = "خطا در ارتباط با سامانه مودیان رخ داد و مشکل از سمت سرورهای سامانه است. لطفاً بعداً دوباره تلاش کنید.";
             HashSet<PacketResponse>? packetResponses = httpResponse.Body?.Result;
             if (packetResponses == null || !packetResponses.Any())
