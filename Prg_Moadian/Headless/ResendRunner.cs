@@ -63,6 +63,8 @@ namespace Prg_Moadian.Headless
             {
                 string? savedAppUser = WarningLog.AppUser;
                 TaxService? taxService = null;
+                var otherMemories = new Dictionary<int, TaxService>();
+                Func<string, TaxService>? memoryService = null;
                 try
                 {
                     WarningLog.AppUser = user;
@@ -82,6 +84,21 @@ namespace Prg_Moadian.Headless
                     string? cert = useV2 ? MoadianV2Transport.ReadCertificate(dbms) : null;
                     taxService = new TaxService(memoryId, privateKey, taxUrl, useV2, cert);
                     taxService.RequestToken();
+                    // چند حافظه مالیاتی: شماره مالیاتی حافظه دیگر با کلید و توکن همان حافظه (MoadianMemories)
+                    memoryService = taxid =>
+                    {
+                        var p = MoadianMemories.ForTaxId(dbms, taxid);
+                        if (p is null) return taxService;
+                        if (!otherMemories.TryGetValue(p.ID, out var svc))
+                        {
+                            var key = (p.PRIVIATEKEY ?? "").Replace("-----BEGIN PRIVATE KEY-----\r\n", "").Replace("\r\n-----END PRIVATE KEY-----\r\n", "").Trim();
+                            svc = new TaxService(((isMainApi ? p.MEMORYID : p.MEMORYIDsand) ?? "").Trim(), key, taxUrl, useV2, useV2 ? p.Dcertificate : null);
+                            try { svc.RequestToken(); }
+                            catch { svc.Dispose(); throw; }
+                            otherMemories[p.ID] = svc;
+                        }
+                        return svc;
+                    };
                 }
                 catch (Exception ex)
                 {
@@ -153,7 +170,7 @@ namespace Prg_Moadian.Headless
                         var sent = TaxService.ToInvoiceDto(header, bodies, payments);
                         WriteJsonLog(sent.Header, sent.Body, sent.Payments);
 
-                        var sendResult = taxService.SendInvoices(header, bodies, payments);
+                        var sendResult = memoryService!(taxid).SendInvoices(header, bodies, payments);
 
                         foreach (var originalRow in originalInvoiceRows)
                         {
@@ -184,6 +201,7 @@ namespace Prg_Moadian.Headless
                 finally
                 {
                     taxService?.Dispose();
+                    foreach (var svc in otherMemories.Values) svc.Dispose();
                     WarningLog.AppUser = savedAppUser;
                 }
             }

@@ -153,6 +153,10 @@ namespace Prg_Moadian.FUNCTIONS
             ResetState();
 
             var _newsaz = dbms.DoGetDataSQL<SAZMAN>("SELECT MOADINA_SCNUM , YEA , MEMORYID,MEMORYIDsand,PRIVIATEKEY,Dcertificate FROM dbo.SAZMAN").FirstOrDefault();
+            // چند حافظه مالیاتی: اگر بخش فاکتور به حافظه دیگری وصل است، حافظه و کلید و گواهی همان (MoadianMemories)
+            if (args.Length > 0 && args[0]?.Split('_') is { Length: 3 } memArgs
+                && long.TryParse(memArgs[0], out var memNumber) && int.TryParse(memArgs[1], out var memTag))
+                MoadianMemories.Apply(_newsaz, MoadianMemories.ForInvoice(dbms, memNumber, memTag));
 
             TaxService? taxService = default;
             string? privateKey = null;

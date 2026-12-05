@@ -41,6 +41,7 @@ namespace Prg_Moadian.Headless
             public DateTime? Crt { get; set; }
             public string? TheStatus { get; set; }
             public string? TheError { get; set; }
+            public string? Taxid { get; set; }
         }
 
         public static Result Run(string connectionString, bool mainSystem, IEnumerable<string> references, string? taxUrlOverride = null)
@@ -66,17 +67,35 @@ namespace Prg_Moadian.Headless
                         cn.Execute(TrackingQueries.ExpireSql, new { RefrenceNumber = reference });
                 }
 
+                // چند حافظه مالیاتی: هر کد رهگیری با توکن حافظه ای که با آن رفته (شش حرف اول Taxid)
+                var taxidOf = rows.Where(r => !string.IsNullOrWhiteSpace(r.Taxid))
+                                  .GroupBy(r => r.RefrenceNumber!, StringComparer.OrdinalIgnoreCase)
+                                  .ToDictionary(g => g.Key, g => g.First().Taxid, StringComparer.OrdinalIgnoreCase);
+                var memDb = new CL_CCNNMANAGER();
+                var memoryOf = new Dictionary<string, MoadianMemories.Profile?>(StringComparer.OrdinalIgnoreCase);
+                MoadianMemories.Profile? MemoryOf(string? taxid)
+                {
+                    var prefix = MoadianMemories.TaxIdPrefix(taxid);
+                    if (prefix is null) return null;
+                    if (!memoryOf.TryGetValue(prefix, out var p)) memoryOf[prefix] = p = MoadianMemories.ForTaxId(memDb, taxid);
+                    return p;
+                }
+
                 CL_ESTELAM? estelam = null;
+                int estelamMemory = -1;
                 foreach (var reference in refs)
                 {
                     if (stale.Contains(reference)) { result.Items.Add(new Item { Reference = reference, Status = "EXPIRED" }); continue; }
                     try
                     {
-                        if (estelam is null)
+                        var memory = MemoryOf(taxidOf.TryGetValue(reference, out var tx) ? tx : null);
+                        if (estelam is null || estelamMemory != MoadianMemories.KeyOf(memory))
                         {
+                            estelam = null;
                             var e = new CL_ESTELAM();
-                            e.GET_INIT_TAX(url);   // توکن؛ خطایش کلی است
+                            e.GET_INIT_TAX(url, memory);   // توکن؛ خطایش کلی است
                             estelam = e;
+                            estelamMemory = MoadianMemories.KeyOf(memory);
                         }
                         estelam.GETESTELAM_REFCODE_UPDATE(reference);
                         result.Items.Add(new Item { Reference = reference });
@@ -119,7 +138,7 @@ namespace Prg_Moadian.Headless
         private static List<Row> Load(string cs, List<string> refs)
         {
             using var cn = new SqlConnection(cs);
-            return cn.Query<Row>(@"SELECT RefrenceNumber, MAX(CRT) Crt, MAX(TheStatus) TheStatus, MAX(TheError) TheError
+            return cn.Query<Row>(@"SELECT RefrenceNumber, MAX(CRT) Crt, MAX(TheStatus) TheStatus, MAX(TheError) TheError, MAX(Taxid) Taxid
                                    FROM dbo.TAXDTL WHERE RefrenceNumber IN @refs GROUP BY RefrenceNumber", new { refs }).ToList();
         }
     }
