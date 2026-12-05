@@ -19,6 +19,7 @@ namespace Prg_Moadian.FUNCTIONS
 
         private string MemoryTax { get; set; }
         private string PrivateKeyTax { get; set; }
+        private string? CertTax { get; set; }
         /// <summary>
         /// آدرس یو آر ال برای استعلام
         /// </summary>
@@ -30,11 +31,14 @@ namespace Prg_Moadian.FUNCTIONS
         /// <summary>
         /// مقدار های کلید حافظه و آدرس فرعی یا اصلی رو میگیره این کار به صورت دستی انجام میشه , برای اینکه بتونیم در حین باز بودن پنجره وضعیت رو عوض کنیم و در عین حال اگر لازم شد ریکوئست توکن بزنم
         /// </summary>
-        public void GET_INIT_TAX(string _taxurl)
+        /// <param name="memory">چند حافظه مالیاتی (MoadianMemories): حافظه ای جز SAZMAN؛ null = SAZMAN مثل قبل.</param>
+        public void GET_INIT_TAX(string _taxurl, MoadianMemories.Profile? memory = null)
         {
             TaxURL = _taxurl;
 
             var _newsaz = dbms.DoGetDataSQL<SAZMAN>("SELECT MEMORYID,MEMORYIDsand,PRIVIATEKEY,Dcertificate FROM dbo.SAZMAN").FirstOrDefault();
+            MoadianMemories.Apply(_newsaz, memory);
+            CertTax = memory is null ? null : _newsaz?.Dcertificate;
             PrivateKeyTax = _newsaz.PRIVIATEKEY.Replace("-----BEGIN PRIVATE KEY-----\r\n", "").Replace("\r\n-----END PRIVATE KEY-----\r\n", "").Trim();
 
             if (TaxURL == "https://tp.tax.gov.ir/req/api/")
@@ -323,7 +327,7 @@ WHERE {(byUid ? "t.Taxid = @Taxid AND t.UID = @Uid" : "t.RefrenceNumber = @Refer
                 {
                     var svc = taxService?.IsV2 == true
                         ? taxService
-                        : (tempSvc = new TaxService(MemoryTax, PrivateKeyTax, TaxURL, useV2: true, MoadianV2Transport.ReadCertificate(dbms)));
+                        : (tempSvc = new TaxService(MemoryTax, PrivateKeyTax, TaxURL, useV2: true, CertTax ?? MoadianV2Transport.ReadCertificate(dbms)));
                     var v2Root = svc.InquiryByReferenceId(_the_refrence_code_);
                     if (string.Equals(v2Root?.status, "SUCCESS", StringComparison.OrdinalIgnoreCase))
                         return "SUCCESS";
