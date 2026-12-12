@@ -49,6 +49,11 @@ namespace Prg_Moadian.Headless
             public Func<string, CL_MOADIAN.Article9Decision>? ConfirmArticle9 { get; set; }
             /// <summary>نام کاربر میزبان برای ثبت در سابقه هشدارها (MOADIAN_WARNLOG).</summary>
             public string? AppUser { get; set; }
+            /// <summary>
+            /// فقط ارسال آزمایشی: موضوع و مرجع صورتحساب ارجاعی بی نوشتن در سربرگ (CL_MOADIAN.OverrideIns). null = همان سربرگ.
+            /// </summary>
+            public int? SandboxIns { get; set; }
+            public string? SandboxIrtaxid { get; set; }
         }
 
         public sealed class Result
@@ -118,6 +123,11 @@ namespace Prg_Moadian.Headless
                                     ?? (request.MainSystem ? MainUrl : SandboxUrl);
                 WarningLog.AppUser = request.AppUser;
                 CL_MOADIAN.DeferWarningLogOnCancel = request.ConfirmArticle9 is null;
+                if (!request.MainSystem && request.SandboxIns is { } sandboxIns)
+                {
+                    CL_MOADIAN.OverrideIns = sandboxIns;
+                    CL_MOADIAN.OverrideIrtaxid = request.SandboxIrtaxid;
+                }
 
                 CL_ScriptUpdateDB.Go(); // مثل Payewin: ستون‌ها و جدول‌های TAXDTL به‌روز شوند
 
@@ -181,6 +191,8 @@ namespace Prg_Moadian.Headless
                 WarningLog.AppUser = savedAppUser;
                 CL_MOADIAN.TaxURL = savedUrl;
                 CL_Generaly.MrCorrect = savedMode;
+                CL_MOADIAN.OverrideIns = null;
+                CL_MOADIAN.OverrideIrtaxid = null;
             }
 
             // همان فهرست Payewin در finally: کالای بدون واحد یا شناسهٔ مؤدیان.
