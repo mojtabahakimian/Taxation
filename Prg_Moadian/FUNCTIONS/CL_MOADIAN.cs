@@ -32,13 +32,6 @@ namespace Prg_Moadian.FUNCTIONS
 
         public static string TaxURL { get; set; } = "https://sandboxrc.tax.gov.ir/req/api/";
 
-        /// <summary>
-        /// ارسال آزمایشی ارجاعی سفیر: موضوع (ins) و مرجع (irtaxid) فقط برای همین اجرا، روی سربرگ خوانده‌شده در حافظه؛ در
-        /// HEAD_LST_EXTENDED نوشته نمی‌شوند تا موضوع و مرجع سامانه‌ی اصلی دست نخورند (ارسال گروهی بعدی ins = 4 را برگشتی حساب
-        /// می‌کرد و مقدار کم‌شده را با Ins = 1 به سامانه‌ی اصلی می‌فرستاد). null = همان سربرگ.
-        /// </summary>
-        public static int? OverrideIns { get; set; }
-        public static string? OverrideIrtaxid { get; set; }
         //اصلی//"https://tp.tax.gov.ir/req/api/"
 
         public static Func<string, bool>? OnValidationWarning { get; set; }
@@ -154,11 +147,12 @@ namespace Prg_Moadian.FUNCTIONS
             L_TAXDTL_US = new List<TAXDTL>();
             L_DRV_TBL_US.Clear();
             L_Baseknow_US.Clear();
-            OverrideIns = null;
-            OverrideIrtaxid = null;
         }
 
-        public static void DoSendInvoice(string[] args)
+        public static void DoSendInvoice(string[] args) => DoSendInvoice(args, null);
+
+        // ورودی این ارسال باید از پاکسازی وضعیت مشترک در ابتدای متد مستقل باشد.
+        internal static void DoSendInvoice(string[] args, Action<HEAD_LST_EXTENDED>? applySandboxReferral)
         {
             ResetState();
 
@@ -377,11 +371,8 @@ namespace Prg_Moadian.FUNCTIONS
             string? src_ECODE = L_DRV_TBL_US.FirstOrDefault().ECODE; //10840014242 //11رقم باید باشه
 
             var _HEAD_EXTENDED = dbms.DoGetDataSQL<HEAD_LST_EXTENDED>($"SELECT * FROM dbo.HEAD_LST_EXTENDED WHERE NUMBER = {NUMBER} AND TGU = {TAG}").FirstOrDefault();
-            if (_HEAD_EXTENDED is not null && OverrideIns is { } overrideIns)
-            {
-                _HEAD_EXTENDED.ins = overrideIns;
-                _HEAD_EXTENDED.irtaxid = OverrideIrtaxid!;
-            }
+            if (_HEAD_EXTENDED is not null)
+                applySandboxReferral?.Invoke(_HEAD_EXTENDED);
 
             if (_HEAD_EXTENDED?.inty is null)
             {
