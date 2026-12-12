@@ -294,7 +294,7 @@ dotnet run --project TestTools/LocalMoadian -- http://127.0.0.1:9091/
 | بخش | کد تولیدی که اجرا می‌شود | آنچه قفل می‌شود |
 |---|---|---|
 | a | `SendInvoiceBulk.SendAsync` روی ~۱۷۰ فاکتور ساختگی (نوع ۱/۲ × تسویه ۱/۲/۳ × tob ۱..۴، اعشاری با کسر ۰٫۷۵، تخفیف، بالای یک میلیون، دناافراز) | بسته‌های ≤۹۹ (از `__stats`)، رد پیش از ارسال با «لغو»، ادامه با «ادامه» (هشدار سد نیست)، ژورنال TAXDTL: NUMBER، TAG=۲، Taxid↔Ref/UID |
-| c | `CL_ESTELAM.GETESTELAM_REFCODE_UPDATE` (همان انتخاب BGWorker) | SUCCESS/FAILED با کد و پیام، هشدار در TheWarning، `irtaxid` سربرگ، IN_PROGRESS |
+| c | `CL_ESTELAM.GETESTELAM_REFCODE_UPDATE` (همان انتخاب BGWorker) | SUCCESS/FAILED با کد و پیام، هشدار در TheWarning، `irtaxid` سربرگ (نوشته فقط برای یک صورتحساب «سامانه اصلی»، ApiTypeSent=1؛ ارسال آزمایشی دست نمی‌زند)، IN_PROGRESS |
 | b | `CL_MOADIAN.DoSendInvoice` + استعلام خودکار خودش | دوقلوی بی‌دیتابیسِ گروه ۲۲: مبالغ و هویت یکسان؛ تفاوت‌های روی سیم به فهرست ثبت‌شده محدود است |
 | d | مسیر تکی با `HEAD_LST_EXTENDED.ins` = ۴ → ۳، و ۲؛ `CorrectionMath` روی ردیف‌های TAXDTL | برگشتی با تاریخ HEAD_LST_FBK، ابطالِ برگشتی، اصلاحی |
 | e | حلقهٔ `RESEND_BTN_Click` و `InsertNewTaxDtlRecord`/`CreateHeader…`/`CreateBody…` **از سورس WPF با Roslyn کامپایل می‌شوند** (متن دست نمی‌خورد) | همان taxid ← 0300101، همهٔ ستون‌ها از جمله NUMBER و TAG |
@@ -329,8 +329,8 @@ dotnet run --project TestTools/LocalMoadian -- http://127.0.0.1:9091/
 |---|---|
 | `Truncate`→`Round` در MABL_K ِ SendInvoiceBulk | ۱۹ (سرور، پیشگو، تکی≡گروهی) |
 | `MaxPerRequest` ۹۹ → ۱۵۰ | ۲ (بسته‌بندی) |
-| TAG ِ TAXDTL = ۱۳ (تگ سرگروه) در PersistChunk | ۳ (ژورنال، irtaxid سربرگ، ارسال مجدد) |
-| `header.Irtaxid = null` در CL_MOADIAN | ۴ (زنجیرهٔ ارجاعی) |
+| TAG ِ TAXDTL = ۱۳ (تگ سرگروه) در PersistChunk | ۳ (ژورنال، irtaxid سربرگ ِ صورتحساب «سامانه اصلی»، ارسال مجدد) |
+| `header.Irtaxid = null` در CL_MOADIAN | ۴ (زنجیرهٔ ارجاعی؛ پیش از ۱۴۰۵/۰۹/۲۱ — از آن پس مرجعِ زنجیره را خودِ تست در سربرگ می‌گذارد و این عدد دوباره سنجیده نشده) |
 | حذف NUMBER/TAG از INSERT ِ ارسال مجدد | ۱ (+۲ در گروه ۲۴) |
 | جفت کردن پاسخ‌ها با اندیس برعکس در PersistChunk | ۳ |
 | `Truncate`→`Round` در CL_MOADIAN | ۱۰ |

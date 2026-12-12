@@ -315,6 +315,14 @@ MrCorrect هر دو را دارد، DenaFaraz فقط ۲ را.
 `MoadianRules.IsOutcomeUnknown` و `MoadianOutcomeUnknownException`. مسیر موفق
 دست نخورده. تست‌های ۲۱-۱۴ و ۲۱-۱۵ با `__drop_next_send` در سرور ساختگی.
 
+### مرجع سربرگ (`HEAD_LST_EXTENDED.irtaxid`) فقط از سامانهٔ اصلی (۱۴۰۵/۰۹/۲۱)
+
+بعد از پاسخ `SUCCESS`، هسته شمارهٔ مالیاتی را در `irtaxid` سربرگ می‌گذارد تا برگشتی/اصلاحی بعدی همان را پیشنهاد دهد. قبلاً
+ارسال آزمایشی هم همین کار را می‌کرد و مرجع اصلی را با شمارهٔ سندباکس عوض می‌کرد (یزدسپار، فاکتور ۸۱۱۹). حالا هر سه نوشتن
+(`CL_FUNTIONS`، دو جای `CL_ESTELAM`) از `MoadianIrtaxid.UpdateSql` با شرط `ApiTypeSent = 1` می‌روند؛ نوشتن تازه هم از همان
+برود (`MoadianIrtaxidTests` در سفیر). **هنوز همگام نشده:** `Prg_TrackSentInvoice/MainWindow.xaml.cs` (دو جا) و مخزن ویندوزی
+`E:\prg\Taxation`. گروه ۲۹ (لینوکس) مرجع سندباکس را مثل کاربر خودش در سربرگ می‌گذارد.
+
 ### پاسخ ارسال گروهی با uid جفت می‌شود، نه با ترتیب (۱۴۰۵/۰۷/۲۲)
 
 `AsyncResponseModel.Result` در SDK یک `HashSet` است و سامانه به ترتیب ارسال جواب

@@ -42,6 +42,10 @@ namespace Prg_Moadian.Bulk
         private readonly string _memoryId;
         private readonly bool _isSandbox;
         private readonly CL_FUNTIONS _fn = new CL_FUNTIONS();
+        // چند حافظه مالیاتی (MoadianMemories): حافظه این نمونه و نشانی سامانه برای ساختن نمونه حافظه های دیگر
+        private readonly string? _taxUrl;
+        private readonly MoadianMemories.Profile? _memory;
+        private readonly bool _split;
 
         public string CALLER_NAME { get; set; } = "m";
         public Func<string, bool>? OnValidationWarning { get; set; }
@@ -112,10 +116,21 @@ namespace Prg_Moadian.Bulk
             _ownsTaxService = false;
         }
 
-        public SendInvoiceBulk(CL_CCNNMANAGER db, string taxUrl)
+        public SendInvoiceBulk(CL_CCNNMANAGER db, string taxUrl) : this(db, taxUrl, null, false)
+        {
+        }
+
+        /// <summary>
+        /// چند حافظه مالیاتی: همان سازنده با حافظه یک بخش به جای حافظه SAZMAN (null = SAZMAN، مثل قبل).
+        /// </summary>
+        private SendInvoiceBulk(CL_CCNNMANAGER db, string taxUrl, MoadianMemories.Profile? memory, bool split)
         {
             _db = db;
+            _taxUrl = taxUrl;
+            _memory = memory;
+            _split = split;
             _sazman = _db.DoGetDataSQL<SAZMAN>("SELECT TOP 1 * FROM dbo.SAZMAN").First();
+            MoadianMemories.Apply(_sazman, memory);
             _isSandbox = taxUrl.Contains("sandbox", StringComparison.OrdinalIgnoreCase);
             _memoryId = _isSandbox ? _sazman.MEMORYIDsand.Trim() : _sazman.MEMORYID.Trim();
             var privateKey = _sazman.PRIVIATEKEY
@@ -164,6 +179,14 @@ namespace Prg_Moadian.Bulk
             var result = new BulkSendResult();
             var numbers = invoiceNumbers.Distinct().ToList();
             if (!numbers.Any()) return result;
+
+            // چند حافظه مالیاتی: فاکتورهای هر حافظه با کلید و توکن همان حافظه، هر گروه یک ارسال گروهی جدا
+            if (!_split && _taxUrl != null && !DryRun)
+            {
+                var groups = MoadianMemories.GroupInvoices(_db, numbers, tag);
+                if (groups.Count > 1 || MoadianMemories.KeyOf(groups[0].Profile) != MoadianMemories.KeyOf(_memory))
+                    return await SendByMemoryAsync(groups, tag, inty_value, setm_value, progress, useCustomDate, customDateText, sendOptionalItemName, allowArticle9).ConfigureAwait(false);
+            }
             if (!DryRun) CL_ScriptUpdateDB.EnsureTaxDtlInsrColumn(_db);
 
             // تاریخ سفارشی نامعتبر: هیچ فاکتوری نرود، نه اینکه بی‌صدا با تاریخ اصلی برود.
@@ -1111,6 +1134,43 @@ namespace Prg_Moadian.Bulk
             {
                 // Ignored
             }
+        }
+
+        /// <summary>
+        /// چند حافظه مالیاتی: هر گروه با نمونهٔ جدای همان حافظه (کلید و توکن خودش) فرستاده و نتیجه‌ها جمع می‌شود.
+        /// </summary>
+        private async Task<BulkSendResult> SendByMemoryAsync(List<(MoadianMemories.Profile? Profile, List<long> Numbers)> groups, int tag, int? inty_value, int? setm_value,
+            IProgress<int>? progress, bool useCustomDate, string customDateText, bool sendOptionalItemName, bool allowArticle9)
+        {
+            var total = new BulkSendResult();
+            foreach (var g in groups)
+            {
+                SendInvoiceBulk? part = null;
+                try
+                {
+                    part = new SendInvoiceBulk(_db, _taxUrl!, g.Profile, split: true)
+                    {
+                        CALLER_NAME = CALLER_NAME,
+                        OnValidationWarning = OnValidationWarning,
+                        OnValidationWarningsBatch = OnValidationWarningsBatch,
+                        LogSource = LogSource
+                    };
+                }
+                catch (Exception ex)
+                {
+                    // سازنده توکن می گیرد: کلید یا حافظه همین گروه؛ گروه های دیگر می روند
+                    var why = $"{MoadianMemories.Describe(g.Profile)}: " + (new CustomExceptErMsg().ExpecMsgEr(ex) ?? ex.Message);
+                    foreach (var n in g.Numbers) total.Failures[n] = why;
+                    continue;
+                }
+                using (part)
+                {
+                    var r = await part.SendAsync(g.Numbers, tag, inty_value, setm_value, progress, useCustomDate, customDateText, sendOptionalItemName, allowArticle9).ConfigureAwait(false);
+                    total.Success += r.Success;
+                    foreach (var kv in r.Failures) total.Failures[kv.Key] = kv.Value;
+                }
+            }
+            return total;
         }
 
         /// <summary>

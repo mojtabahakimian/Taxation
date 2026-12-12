@@ -31,6 +31,7 @@ namespace Prg_Moadian.FUNCTIONS
         public static string MemoryID { get; set; } // = "A114K8";
 
         public static string TaxURL { get; set; } = "https://sandboxrc.tax.gov.ir/req/api/";
+
         //اصلی//"https://tp.tax.gov.ir/req/api/"
 
         public static Func<string, bool>? OnValidationWarning { get; set; }
@@ -148,11 +149,18 @@ namespace Prg_Moadian.FUNCTIONS
             L_Baseknow_US.Clear();
         }
 
-        public static void DoSendInvoice(string[] args)
+        public static void DoSendInvoice(string[] args) => DoSendInvoice(args, null);
+
+        // ورودی این ارسال باید از پاکسازی وضعیت مشترک در ابتدای متد مستقل باشد.
+        internal static void DoSendInvoice(string[] args, Action<HEAD_LST_EXTENDED>? applySandboxReferral)
         {
             ResetState();
 
             var _newsaz = dbms.DoGetDataSQL<SAZMAN>("SELECT MOADINA_SCNUM , YEA , MEMORYID,MEMORYIDsand,PRIVIATEKEY,Dcertificate FROM dbo.SAZMAN").FirstOrDefault();
+            // چند حافظه مالیاتی: اگر بخش فاکتور به حافظه دیگری وصل است، حافظه و کلید و گواهی همان (MoadianMemories)
+            if (args.Length > 0 && args[0]?.Split('_') is { Length: 3 } memArgs
+                && long.TryParse(memArgs[0], out var memNumber) && int.TryParse(memArgs[1], out var memTag))
+                MoadianMemories.Apply(_newsaz, MoadianMemories.ForInvoice(dbms, memNumber, memTag));
 
             TaxService? taxService = default;
             string? privateKey = null;
@@ -363,6 +371,8 @@ namespace Prg_Moadian.FUNCTIONS
             string? src_ECODE = L_DRV_TBL_US.FirstOrDefault().ECODE; //10840014242 //11رقم باید باشه
 
             var _HEAD_EXTENDED = dbms.DoGetDataSQL<HEAD_LST_EXTENDED>($"SELECT * FROM dbo.HEAD_LST_EXTENDED WHERE NUMBER = {NUMBER} AND TGU = {TAG}").FirstOrDefault();
+            if (_HEAD_EXTENDED is not null)
+                applySandboxReferral?.Invoke(_HEAD_EXTENDED);
 
             if (_HEAD_EXTENDED?.inty is null)
             {

@@ -49,6 +49,18 @@ namespace Prg_Moadian.Headless
             public Func<string, CL_MOADIAN.Article9Decision>? ConfirmArticle9 { get; set; }
             /// <summary>نام کاربر میزبان برای ثبت در سابقه هشدارها (MOADIAN_WARNLOG).</summary>
             public string? AppUser { get; set; }
+            /// <summary>
+            /// فقط ارسال آزمایشی: موضوع و مرجع صورتحساب ارجاعی بی نوشتن در سربرگ. null = همان سربرگ.
+            /// </summary>
+            public int? SandboxIns { get; set; }
+            public string? SandboxIrtaxid { get; set; }
+
+            public void ApplySandboxReferral(HEAD_LST_EXTENDED header)
+            {
+                if (MainSystem || SandboxIns is not (2 or 3 or 4)) return;
+                header.ins = SandboxIns;
+                header.irtaxid = SandboxIrtaxid!;
+            }
         }
 
         public sealed class Result
@@ -158,7 +170,7 @@ namespace Prg_Moadian.Headless
                     return CL_MOADIAN.Article9Decision.Cancel;
                 };
                 CL_MOADIAN.LogSource = WarningLog.SourceSafirSingle;
-                CL_MOADIAN.DoSendInvoice(new[] { $"{number}_{tag}_{request.Caller}" });
+                CL_MOADIAN.DoSendInvoice(new[] { $"{number}_{tag}_{request.Caller}" }, request.ApplySandboxReferral);
             }
             catch (Exception er)
             {

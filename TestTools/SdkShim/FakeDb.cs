@@ -484,6 +484,14 @@ namespace MoadianLocalTest.Shim
 
         private static Func<Dictionary<string, object?>, bool> ParseWhere(string where, Table t, IReadOnlyDictionary<string, object?> p)
         {
+            // SQL: شرط باید دقیقاً TRUE باشد؛ NULL (مقایسه با NULL) یعنی رد
+            var f = ParseWhere3(where, t, p);
+            return r => f(r) == true;
+        }
+
+        /// <summary>منطق سه‌مقداری SQL (TRUE/FALSE/NULL) برای «NOT (…)» در CL_ESTELAM (حفظ SUCCESS در استعلام دوباره).</summary>
+        private static Func<Dictionary<string, object?>, bool?> ParseWhere3(string where, Table t, IReadOnlyDictionary<string, object?> p)
+        {
             var preds = new List<Func<Dictionary<string, object?>, bool?>>();
             foreach (var raw in SplitTopLevelAnd(where))
             {
@@ -519,10 +527,33 @@ namespace MoadianLocalTest.Shim
                         return op switch { ">" => c > 0, "<" => c < 0, ">=" => c >= 0, "<=" => c <= 0, _ => null };
                     });
                 }
+                else if ((m = Regex.Match(term, @"^NOT ?\((?<inner>.+)\)$", RX)).Success && MatchingParen(term, term.IndexOf('(')) == term.Length - 1)
+                {
+                    var inner = ParseWhere3(m.Groups["inner"].Value, t, p);
+                    preds.Add(r => inner(r) is { } v ? !v : null);
+                }
+                else if ((m = Regex.Match(term, @"^(?<fn>ISNULL\( ?)?(?<pv>@\w+)(?(fn) ?, ?(?<d>N?'(?:[^']|'')*'|-?\d+(?:\.\d+)?) ?\)|) ?(?<op>=|<>|!=) ?(?<v>N?'(?:[^']|'')*'|-?\d+(?:\.\d+)?)$", RX)).Success)
+                {
+                    // پارامتر در سمت چپ (ISNULL(@TheStatus, N'') <> N'SUCCESS')؛ برای هر ردیف یکسان است
+                    object? left = Literal(m.Groups["pv"].Value, p) ?? (m.Groups["fn"].Success ? Literal(m.Groups["d"].Value, p) : null);
+                    object? val = Literal(m.Groups["v"].Value, p);
+                    var eq = SqlEq(left, val);
+                    bool? res = m.Groups["op"].Value == "=" ? eq : eq == null ? null : !eq;
+                    preds.Add(_ => res);
+                }
                 else throw Unknown("where-term", term);
             }
-            // SQL: شرط باید دقیقاً TRUE باشد؛ NULL (مقایسه با NULL) یعنی رد
-            return r => preds.All(f => f(r) == true);
+            return r =>
+            {
+                bool sawNull = false;
+                foreach (var f in preds)
+                {
+                    var v = f(r);
+                    if (v == false) return false;
+                    if (v == null) sawNull = true;
+                }
+                return sawNull ? null : true;
+            };
         }
 
         private static string StripParens(string s)

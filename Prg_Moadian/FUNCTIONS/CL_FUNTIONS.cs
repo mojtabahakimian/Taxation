@@ -552,13 +552,7 @@ namespace Prg_Moadian.FUNCTIONS
             {
                 try
                 {
-                    const string updateIrtaxidSql = @"
-UPDATE hle
-SET hle.irtaxid = t.Taxid
-FROM dbo.HEAD_LST_EXTENDED hle
-INNER JOIN dbo.TAXDTL t ON hle.NUMBER = t.NUMBER AND hle.TGU = t.TAG
-WHERE t.IDD = @IDD AND t.Taxid IS NOT NULL";
-                    dbms.DoExecuteSQL(updateIrtaxidSql, new { IDD = _idd });
+                    dbms.DoExecuteSQL(MoadianIrtaxid.UpdateSql("t.IDD = @IDD"), new { IDD = _idd });
                 }
                 catch (Exception) { }
             }

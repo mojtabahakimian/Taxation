@@ -232,6 +232,8 @@ namespace Prg_Moadian.Headless
                     var dbms = new CL_CCNNMANAGER();
                     var saz = dbms.DoGetDataSQL<SAZMAN>("SELECT TOP 1 MOADINA_SCNUM , YEA , MEMORYID, MEMORYIDsand, PRIVIATEKEY, Dcertificate, ECODE FROM dbo.SAZMAN").FirstOrDefault()
                               ?? throw new Exception("SAZMAN not configured.");
+                    // چند حافظه مالیاتی: صورتحساب ارجاعی با همان حافظه مرجع (شش حرف اول Irtaxid)
+                    MoadianMemories.Apply(saz, MoadianMemories.ForTaxId(dbms, TAXDTL_DATA[0].Irtaxid));
                     var privateKey = saz.PRIVIATEKEY?.Replace("-----BEGIN PRIVATE KEY-----\r\n", "").Replace("\r\n-----END PRIVATE KEY-----\r\n", "").Trim();
                     memoryId = mainSystem ? saz.MEMORYID?.Trim() : saz.MEMORYIDsand?.Trim();
 
