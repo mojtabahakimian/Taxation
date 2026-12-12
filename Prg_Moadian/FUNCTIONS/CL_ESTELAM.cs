@@ -177,13 +177,7 @@ namespace Prg_Moadian.FUNCTIONS
             {
                 try
                 {
-                    const string updateIrtaxidSql = @"
-UPDATE hle
-SET hle.irtaxid = t.Taxid
-FROM dbo.HEAD_LST_EXTENDED hle
-INNER JOIN dbo.TAXDTL t ON hle.NUMBER = t.NUMBER AND hle.TGU = t.TAG
-WHERE t.RefrenceNumber = @RefrenceNumber AND t.Taxid IS NOT NULL";
-                    dbms.DoExecuteSQL(updateIrtaxidSql, new { RefrenceNumber = SafeString(_the_refrence_code_, 100) });
+                    dbms.DoExecuteSQL(MoadianIrtaxid.UpdateSql("t.RefrenceNumber = @RefrenceNumber"), new { RefrenceNumber = SafeString(_the_refrence_code_, 100) });
                 }
                 catch (Exception) { }
             }
@@ -293,12 +287,7 @@ WHERE t.RefrenceNumber = @RefrenceNumber AND t.Taxid IS NOT NULL";
             {
                 try
                 {
-                    db.DoExecuteSQL($@"
-UPDATE hle
-SET hle.irtaxid = t.Taxid
-FROM dbo.HEAD_LST_EXTENDED hle
-INNER JOIN dbo.TAXDTL t ON hle.NUMBER = t.NUMBER AND hle.TGU = t.TAG
-WHERE {(byUid ? "t.Taxid = @Taxid AND t.UID = @Uid" : "t.RefrenceNumber = @Reference")} AND t.Taxid IS NOT NULL",
+                    db.DoExecuteSQL(MoadianIrtaxid.UpdateSql(byUid ? "t.Taxid = @Taxid AND t.UID = @Uid" : "t.RefrenceNumber = @Reference"),
                         new { Taxid = taxid?.Trim(), Uid = uid?.Trim(), Reference = SafeString(reference, 100) });
                 }
                 catch (Exception) { }

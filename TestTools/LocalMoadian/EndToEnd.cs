@@ -512,6 +512,15 @@ internal static class EndToEnd
         var pending = _db.Rows("TAXDTL")
             .Where(r => Str(r, "TheStatus") is null or "PENDING" or "" or "NULL")
             .Select(r => Str(r, "RefrenceNumber")).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+        // یک صورتحساب پذیرفته‌شده «سامانه اصلی» می‌شود (ApiTypeSent=1) تا نوشتنِ irtaxid از مسیر C# هم سنجیده شود، نه فقط ننوشتنش
+        var before = MockState();
+        var hle0 = _db.Rows("HEAD_LST_EXTENDED");
+        var mainTaxid = _db.Rows("TAXDTL")
+            .Where(r => Str(r, "REMARKS") == "Bulk" && pending.Contains(Str(r, "RefrenceNumber")) &&
+                        before.TryGetValue(Str(r, "Taxid") ?? "", out var b0) && b0.Ok &&
+                        hle0.Any(h => Num(h, "NUMBER") == Num(r, "NUMBER") && Num(h, "TGU") == SendTag))
+            .Select(r => Str(r, "Taxid")).FirstOrDefault();
+        foreach (var r in _db.GetTable("TAXDTL").Rows.Where(r => mainTaxid != null && Str(r, "Taxid") == mainTaxid)) r["ApiTypeSent"] = true;
         foreach (var rf in pending) est.GETESTELAM_REFCODE_UPDATE(rf!);
 
         var state = MockState();
@@ -542,12 +551,20 @@ internal static class EndToEnd
               warned.Count > 0 && warned.All(r => (Str(r, "TheWarning") ?? "").Split(',').All(w => w.TrimStart().StartsWith("1", StringComparison.Ordinal))),
               $"{warned.Count} ردیف با هشدار؛ نمونه: {Short(warned.FirstOrDefault() is { } w0 ? Str(w0, "TheWarning") : "")}");
 
+        // irtaxid ِ سربرگ مرجعِ ارجاعیِ بعدی روی سامانه اصلی است؛ ارسالِ آزمایشی (همه‌ی ارسال‌های این گروه، ApiTypeSent=0)
+        // نباید آن را با شماره‌ی سندباکس عوض کند (MoadianIrtaxid، فاکتور 8119 یزدسپار، ۱۴۰۵/۰۹/۲۱).
         var hle = _db.Rows("HEAD_LST_EXTENDED");
-        var okInvs = rows.Where(r => Str(r, "TheStatus") == "SUCCESS").GroupBy(r => Num(r, "NUMBER")).ToList();
-        var noIr = okInvs.Where(g => !hle.Any(h => Num(h, "NUMBER") == g.Key && Num(h, "TGU") == SendTag &&
-                                                  Str(h, "irtaxid") == Str(g.First(), "Taxid"))).Select(g => g.Key).ToList();
-        Check("استعلام موفق: HEAD_LST_EXTENDED.irtaxid = شماره مالیاتی همان صورتحساب (مرجعِ ارجاعی بعدی)",
-              noIr.Count == 0, string.Join(",", noIr.Take(5)));
+        var okInvs = rows.Where(r => Str(r, "TheStatus") == "SUCCESS" && Str(r, "Taxid") != mainTaxid).GroupBy(r => Num(r, "NUMBER")).ToList();
+        var mainNumber = rows.Where(r => Str(r, "Taxid") == mainTaxid).Select(r => Num(r, "NUMBER")).FirstOrDefault();
+        Check("استعلام موفق سامانه اصلی (ApiTypeSent=1): HEAD_LST_EXTENDED.irtaxid = شماره مالیاتی همان صورتحساب",
+              mainTaxid != null && hle.Any(h => Num(h, "NUMBER") == mainNumber && Num(h, "TGU") == SendTag && Str(h, "irtaxid") == mainTaxid),
+              mainTaxid ?? "صورتحساب پذیرفته‌شده‌ای با سربرگ نبود");
+        // بقیهٔ گروه (ارسال مجدد، CorrectionMath با ApiTypeSent = 0) همان ارسال آزمایشی را می‌خواهند
+        foreach (var r in _db.GetTable("TAXDTL").Rows.Where(r => mainTaxid != null && Str(r, "Taxid") == mainTaxid)) r["ApiTypeSent"] = false;
+        var overwritten = okInvs.Where(g => hle.Any(h => Num(h, "NUMBER") == g.Key && Num(h, "TGU") == SendTag &&
+                                                         Str(h, "irtaxid") == Str(g.First(), "Taxid"))).Select(g => g.Key).ToList();
+        Check("استعلام موفق آزمایشی: HEAD_LST_EXTENDED.irtaxid دست نخورد (فقط ارسالِ سامانه اصلی آن را می‌نویسد)",
+              okInvs.Count > 0 && overwritten.Count == 0, string.Join(",", overwritten.Take(5)));
 
         // --- IN_PROGRESS: سرور یک بار «در حال پردازش» می‌گوید
         Post("__config", new { in_progress_polls = 1 });
@@ -685,11 +702,13 @@ internal static class EndToEnd
 
     // ================================================================ d. زنجیرهٔ ارجاعی
 
-    private static void SetHle(long number, int ins)
+    private static void SetHle(long number, int ins, string? irtaxid)
     {
         var db = new CL_CCNNMANAGER();
-        // کاربر در برنامهٔ حسابداری موضوع صورتحساب را عوض می‌کند (خارج از این مخزن) — این‌جا مستقیم.
-        db.DoExecuteSQL($"UPDATE dbo.HEAD_LST_EXTENDED SET ins = {ins} WHERE NUMBER = {number} AND TGU = {SendTag}");
+        // کاربر در برنامهٔ حسابداری موضوع صورتحساب و شماره‌ی مرجع را عوض می‌کند (خارج از این مخزن) — این‌جا مستقیم.
+        // ارسالِ آزمایشی irtaxid را خودکار نمی‌نویسد (MoadianIrtaxid)، پس مرجعِ سندباکس را کاربر می‌زند.
+        db.DoExecuteSQL("UPDATE dbo.HEAD_LST_EXTENDED SET ins = @ins, irtaxid = @irtaxid WHERE NUMBER = @number AND TGU = @tgu",
+                        new { ins, irtaxid, number, tgu = SendTag });
     }
 
     private static void D_Chain()
@@ -698,8 +717,8 @@ internal static class EndToEnd
         // --- ۱) اصلی
         var o = SendSingle(7851, out var e0);
         var state = MockState();
-        Check("زنجیره: اصلیِ ۷۸۵۱ از مسیر تکی پذیرفته شد و irtaxid سربرگ = شماره مالیاتی خودش شد",
-              o != null && state.TryGetValue(o, out var so) && so.Ok && HleIrtaxid(7851) == o, e0 ?? Codes(state, o));
+        Check("زنجیره: اصلیِ ۷۸۵۱ از مسیر تکی پذیرفته شد و irtaxid سربرگ دست نخورد (ارسال آزمایشی)",
+              o != null && state.TryGetValue(o, out var so) && so.Ok && HleIrtaxid(7851) != o, e0 ?? Codes(state, o));
         if (o == null) return;
         OracleSource[o] = ByNumber[7851].Lines;
 
@@ -708,7 +727,7 @@ internal static class EndToEnd
         _db.Seed("HEAD_LST_FBK", new FbkRow { NUMBER = 1, NUMBER1 = 7851, DATE_N = _dateNYesterday });
         foreach (var r in _db.GetTable("DRVD_TBL").Rows.Where(r => Convert.ToDouble(r["NUMBER"]) == 7851).Take(1))
             r["MEGH_MAR"] = 1m;
-        SetHle(7851, 4);
+        SetHle(7851, 4, o);
         var ret = SendSingle(7851, out var e1);
         state = MockState();
         var pr = ret != null ? Payloads()[ret] : null;
@@ -717,13 +736,13 @@ internal static class EndToEnd
               ret != null && state.TryGetValue(ret, out var sr) && sr.Ok && pr?["header"]?["ins"]?.GetValue<int>() == 4 &&
               pr?["header"]?["irtaxid"]?.GetValue<string>() == o && amDown,
               e1 ?? Codes(state, ret) + $" am={pr?["body"]?[0]?["am"]}");
-        Check("زنجیره: برگشتی تاریخِ HEAD_LST_FBK را گرفت و پس از استعلام، سربرگ به برگشتی اشاره می‌کند",
-              ret != null && HleIrtaxid(7851) == ret &&
+        Check("زنجیره: برگشتی تاریخِ HEAD_LST_FBK را گرفت و پس از استعلام، مرجعِ سربرگ همان اصلی ماند (ارسال آزمایشی)",
+              ret != null && HleIrtaxid(7851) == o &&
               pr?["header"]?["indatim"]?.GetValue<long>() == TaxService.ConvertDateToLong(fn.GetGregorianDateTime(_dateNYesterday.ToString(CultureInfo.InvariantCulture))),
               $"irtaxid={HleIrtaxid(7851)}");
 
         // --- ۳) ابطالِ همان برگشتی
-        SetHle(7851, 3);
+        SetHle(7851, 3, ret);
         var cancel = SendSingle(7851, out var e2);
         state = MockState();
         var pc = cancel != null ? Payloads()[cancel] : null;
@@ -739,7 +758,7 @@ internal static class EndToEnd
         OracleSource[o2] = ByNumber[7852].Lines;
         foreach (var r in _db.GetTable("DRVD_TBL").Rows.Where(r => Convert.ToDouble(r["NUMBER"]) == 7852).Skip(1).Take(1))
             r["MABL"] = (decimal)r["MABL"]! + 1000m;
-        SetHle(7852, 2);
+        SetHle(7852, 2, o2);
         var corr = SendSingle(7852, out var e4);
         state = MockState();
         var pk = corr != null ? Payloads()[corr] : null;

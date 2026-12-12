@@ -8,7 +8,8 @@ namespace Prg_Moadian.Headless
     /// <summary>
     /// استعلامِ وضعیتِ ارسال‌ها بدونِ پنجره — همان کارِ BGWorker_DoWork ِ Prg_TrackSentInvoice (هر ۵ دقیقه) و دکمه‌ی
     /// استعلام: هر کدِ رهگیری با CL_ESTELAM.GETESTELAM_REFCODE_UPDATE استعلام می‌شود و همان تابع TAXDTL را به‌روز و در
-    /// SUCCESS شماره‌ی مالیاتی را در HEAD_LST_EXTENDED.irtaxid می‌گذارد. ارسالِ بی‌تکلیفی که بیش از ۳۱ روز گذشته
+    /// SUCCESS ِ سامانه‌ی اصلی (ApiTypeSent = 1، MoadianIrtaxid) شماره‌ی مالیاتی را در HEAD_LST_EXTENDED.irtaxid می‌گذارد؛
+    /// استعلامِ آزمایشی سربرگ را دست نمی‌زند. ارسالِ بی‌تکلیفی که بیش از ۳۱ روز گذشته
     /// EXPIRED می‌شود.
     ///
     /// EXPIRED با کدِ رهگیری، همه‌ی ردیف‌های همان ارسال که هنوز بی‌تکلیف‌اند — همان TrackingQueries.ExpireSql ِ پنجره‌ی
